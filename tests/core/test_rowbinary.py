@@ -4,7 +4,7 @@ import json
 import math
 import struct
 from datetime import date, datetime, timedelta
-from decimal import Decimal, localcontext
+from decimal import Decimal, DefaultContext, localcontext
 from typing import Any, AsyncIterator, Callable
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -1826,3 +1826,35 @@ def test_decimal_full_storage_range(consume: Consumer, size: int, precision: int
         with localcontext(prec=3):
             decoded = consume(_payload([("v", ch_type)], body), None)
         assert [value.as_tuple() for value in decoded] == expected
+
+
+@_PARSERS
+def test_decimal_ignores_modified_default_context(consume: Consumer, monkeypatch: pytest.MonkeyPatch):
+    raw = struct.pack("<i", 1234567)
+    payloads = [_payload([("v", "Decimal32(2)")], raw), _payload([("v", "Dynamic")], b"\x19\x09\x02" + raw)]
+    rowbinary._reader_for_type.cache_clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(DefaultContext, "Emax", 2)
+        patch.setattr(DefaultContext, "Emin", -2)
+        patch.setattr(DefaultContext, "clamp", 1)
+        for payload in payloads:
+            assert consume(payload, "UTC") == [Decimal("12345.67")]
+    for payload in payloads:
+        assert consume(payload, "UTC") == [Decimal("12345.67")]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("descriptor", "value"),
+    [
+        (b"\x2c" + _encode_string("MultiPoint"), []),
+        (b"\x2c" + _encode_string("Geometry"), None),
+        (b"\x1e\x2c" + _encode_string("MultiPoint"), [[]]),
+        (b"\x27\x15\x2c" + _encode_string("MultiPoint"), {}),
+        (b"\x1f\x02\x2c" + _encode_string("MultiPoint") + b"\x01", [[], 0]),
+    ],
+)
+def test_dynamic_json_custom_path_types(consume: Consumer, descriptor: bytes, value: Any):
+    header = b"\x30\x00\x80\x08\x20\x01\x01x" + descriptor + b"\x00\x00"
+    body = header + _encode_string(json.dumps({"x": value})) + b"\x01\x07"
+    assert consume(_payload([("v", "Dynamic")], body), None) == [{"x": value}, 7]

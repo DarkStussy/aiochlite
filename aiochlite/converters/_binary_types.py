@@ -127,7 +127,7 @@ def _json_type(reader: _Reader, depth: int) -> str:
         reader.skip(reader.read_varuint())
         if version:
             reader.read_uint8()  # shared storage flag
-        read_binary_type(reader, depth + 1)
+        read_binary_type(reader, depth + 1, metadata_only=True)
     for _ in range(2):  # SKIP paths and SKIP REGEXP patterns
         for _ in range(reader.read_varuint()):
             reader.skip(reader.read_varuint())
@@ -135,7 +135,9 @@ def _json_type(reader: _Reader, depth: int) -> str:
     return "JSON"
 
 
-def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR0911, PLR0912
+def read_binary_type(  # noqa: C901, PLR0911, PLR0912
+    reader: _Reader, depth: int = 0, *, metadata_only: bool = False
+) -> str:
     """Build the same cache key as a column header, consuming only the descriptor."""
     _check_depth(depth)
     index = reader.read_uint8()
@@ -157,23 +159,29 @@ def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR
             raise ValueError("Invalid Dynamic decimal precision or scale")
         return f"Decimal({precision}, {scale})"
     if index in _WRAPPERS:
-        return f"{_WRAPPERS[index]}({read_binary_type(reader, depth + 1)})"
+        return f"{_WRAPPERS[index]}({read_binary_type(reader, depth + 1, metadata_only=metadata_only)})"
     if index in _CONTAINERS:
         fields: list[str] = []
         for _ in range(reader.read_varuint()):
             name = _quote(reader.read_string(), "`") + " " if index in (0x20, 0x2F) else ""
-            fields.append(name + read_binary_type(reader, depth + 1))
+            fields.append(name + read_binary_type(reader, depth + 1, metadata_only=metadata_only))
         return f"{_CONTAINERS[index]}({', '.join(fields)})"
     if index == 0x22:
         if reader.read_uint8() > 10:
             raise ValueError("Invalid Dynamic interval kind")
         return "Int64"  # All interval units carry a signed count.
     if index == 0x27:
-        return f"Map({read_binary_type(reader, depth + 1)}, {read_binary_type(reader, depth + 1)})"
+        key = read_binary_type(reader, depth + 1, metadata_only=metadata_only)
+        value = read_binary_type(reader, depth + 1, metadata_only=metadata_only)
+        return f"Map({key}, {value})"
     if index == 0x2B:
         reader.read_uint8()  # max_types
         return "Dynamic"
     if index == 0x2C:
+        if metadata_only:
+            # Typed JSON paths have no separate binary value, even inside containers.
+            reader.skip(reader.read_varuint())
+            return ""
         name = reader.read_string()
         if name not in GEO_TYPES:
             raise ValueError("Invalid Dynamic custom type name")
@@ -184,7 +192,7 @@ def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR
             _skip_parameter(reader, depth + 1)
         if reader.read_varuint() != 1:
             raise ValueError("Invalid Dynamic SimpleAggregateFunction argument count")
-        return read_binary_type(reader, depth + 1)
+        return read_binary_type(reader, depth + 1, metadata_only=metadata_only)
     if index == 0x30:
         return _json_type(reader, depth)
     if index == 0x34:

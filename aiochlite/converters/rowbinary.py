@@ -5,7 +5,7 @@ import struct
 from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
-from decimal import Context, Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from functools import lru_cache
 from types import CodeType
 from typing import Any, Callable, Generator, Iterable, Literal, Protocol, overload
@@ -367,7 +367,7 @@ def _decimal_converter(ch_type: str) -> Callable[[int], Decimal]:
     # ClickHouse can return the full signed storage range, even beyond the declared precision.
     # A private context keeps cached values independent of the caller's decimal settings.
     digits = DECIMAL_PRECISIONS[decimal_size(precision)] + 1
-    scaleb = Context(prec=digits).scaleb
+    scaleb = Context(prec=digits, Emin=MIN_EMIN, Emax=MAX_EMAX, clamp=0).scaleb
     exponent = Decimal(-scale)
 
     def _convert(raw: int) -> Decimal:
