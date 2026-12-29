@@ -40,13 +40,17 @@ docker run --detach --rm --name aiochlite-tests \
   clickhouse/clickhouse-server:26.8
 ```
 
-Once the server is ready, run the full suite in the same shell.
+Run these commands in the same shell. `curl` retries for up to 30 seconds
+while ClickHouse starts. The full suite runs only if `/ping` succeeds.
 
 ```bash
 export CLICKHOUSE_URL=http://127.0.0.1:18123
 export CLICKHOUSE_USER=test
 export CLICKHOUSE_PASSWORD=test
-uv run pytest -q -rs --cov --cov-report=term
+
+curl -fsS --max-time 2 --retry 30 --retry-delay 1 --retry-max-time 30 \
+  --retry-all-errors "$CLICKHOUSE_URL/ping" && \
+  uv run pytest -q -rs --cov --cov-report=term
 ```
 
 Check the skip summary. If the client cannot reach the server, integration
