@@ -9,18 +9,22 @@
   <a href="https://codecov.io/gh/darkstussy/aiochlite"><img alt="Code coverage" src="https://img.shields.io/codecov/c/github/darkstussy/aiochlite/main?label=Coverage&amp;style=flat-square&amp;logo=codecov&amp;logoColor=white&amp;labelColor=27253B"></a>
 </p>
 
-**aiochlite is an asyncio client for ClickHouse over HTTP.**
+<p align="center"><strong>aiochlite is an asyncio client for ClickHouse over HTTP.</strong></p>
 
 Run queries with `aiohttp`, read results as named rows or tuples, and insert
 data from Python iterators. For large results, you can stream rows as they
 arrive or write a Parquet file directly from the response.
 
-[Quickstart](#quickstart) · [Reading rows](#reading-rows) ·
-[Inserts](#inserting-rows) · [Parameters](#query-parameters-and-settings) ·
-[Exports](#export-formats) · [Connections](#connections-and-compression) ·
-[Errors](#error-handling) ·
-[Type conversion](#type-conversion) · [Benchmarks](#benchmarks) ·
-[Changelog](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md)
+- [Quickstart](#quickstart)
+- [Reading rows](#reading-rows)
+- [Inserts](#inserting-rows)
+- [Parameters](#query-parameters-and-settings)
+- [Exports](#export-formats)
+- [Connections](#connections-and-compression)
+- [Errors](#error-handling)
+- [Type conversion](#type-conversion)
+- [Benchmarks](#benchmarks)
+- [Changelog](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md)
 
 ## Installation
 
@@ -30,10 +34,6 @@ and checks compatibility with 25.8 LTS.
 ```bash
 pip install aiochlite
 ```
-
-This guide follows `main`. If you installed 1.8.2, see the
-[1.8.2 README](https://github.com/darkstussy/aiochlite/blob/1.8.2/README.md)
-or check the [unreleased changes](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md#unreleased).
 
 The client uses `aiohttp` and, on Windows, `tzdata`. To install the optional
 DNS and compression libraries that `aiohttp` supports, run
@@ -266,8 +266,8 @@ Only retry operations that are safe to repeat.
 
 ## Type conversion
 
-**Unreleased.** Decoding for `Nested`, `Variant`, `Dynamic`, geometry types,
-intervals, `BFloat16` and 512-bit numbers is available on `main`.
+Version 1.9.0 adds support for `Nested`, `Variant`, `Dynamic`, geometry types,
+intervals, `BFloat16` and 512-bit numbers.
 
 ### ClickHouse to Python
 
@@ -332,7 +332,7 @@ Selecting an `AggregateFunction` or `QBit` column raises `ChProtocolError`.
 
 ### Nested columns
 
-**Unreleased.** When ClickHouse returns a `Nested(x UInt8, y String)` column, the default result is a list of
+When ClickHouse returns a `Nested(x UInt8, y String)` column, the default result is a list of
 tuples such as `[(1, "a"), (2, "b")]`. Set `nested_as_dict=True` on the client to keep the field names.
 
 ```python
@@ -388,7 +388,7 @@ For query parameters, use the Python type that matches the placeholder.
 | `UUID`, `Decimal` | String representation |
 | `enum.Enum` | The underlying value |
 | `list` | Array in list order |
-| `set`, `frozenset` | **Unreleased.** Array in iteration order. Use a list when order matters. |
+| `set`, `frozenset` | Array in iteration order. Use a list when order matters. |
 | `tuple`, `dict` | Tuple or map literal |
 | `bytes` | Raw bytes, including invalid UTF-8 |
 | `None` | `NULL` |
