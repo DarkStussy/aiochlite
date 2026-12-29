@@ -7,6 +7,7 @@
 - Decode `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString` and `MultiPolygon` as coordinate
   tuples and nested lists.
 - Decode all eleven `Interval` types as signed integer counts in their original units.
+- Decode `BFloat16` as a Python `float`.
 
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
