@@ -1,12 +1,12 @@
 <p align="center"><img src="https://raw.githubusercontent.com/darkstussy/aiochlite/main/docs/static/aiochlite.png" alt="aiochlite" width="360"></p>
 
 <p align="center">
-  <a href="#installation"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-624BD3?style=flat-square&amp;logo=python&amp;logoColor=white&amp;labelColor=27253B"></a>
+  <a href="https://aiochlite.readthedocs.io/en/latest/installation.html"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-624BD3?style=flat-square&amp;logo=python&amp;logoColor=white&amp;labelColor=27253B"></a>
   <a href="https://pypi.org/project/aiochlite/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/aiochlite?label=PyPI&amp;color=624BD3&amp;style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;labelColor=27253B"></a>
   <a href="https://pypistats.org/packages/aiochlite"><img alt="Monthly PyPI downloads" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fshieldcn.dev%2Fpypi%2Fdm%2Faiochlite.json&amp;query=%24.value&amp;label=Downloads&amp;color=624BD3&amp;style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;labelColor=27253B"></a>
   <a href="https://github.com/darkstussy/aiochlite/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-624BD3?style=flat-square&amp;logo=opensourceinitiative&amp;logoColor=white&amp;labelColor=27253B"></a>
   <a href="https://github.com/darkstussy/aiochlite/actions/workflows/tests.yml"><img alt="Test status" src="https://img.shields.io/github/actions/workflow/status/darkstussy/aiochlite/tests.yml?branch=main&amp;label=Tests&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=27253B"></a>
-  <a href="https://github.com/darkstussy/aiochlite/actions/workflows/docs.yml"><img alt="Documentation build" src="https://img.shields.io/github/actions/workflow/status/darkstussy/aiochlite/docs.yml?branch=main&amp;label=Docs&amp;style=flat-square&amp;logo=readthedocs&amp;logoColor=white&amp;labelColor=27253B"></a>
+  <a href="https://aiochlite.readthedocs.io/en/latest/"><img alt="Documentation build" src="https://img.shields.io/readthedocs/aiochlite/latest?label=Docs&amp;style=flat-square&amp;logo=readthedocs&amp;logoColor=white&amp;labelColor=27253B"></a>
   <a href="https://codecov.io/gh/darkstussy/aiochlite"><img alt="Code coverage" src="https://img.shields.io/codecov/c/github/darkstussy/aiochlite/main?label=Coverage&amp;style=flat-square&amp;logo=codecov&amp;logoColor=white&amp;labelColor=27253B"></a>
 </p>
 
@@ -17,10 +17,11 @@ data from Python iterators. For large results, you can stream rows as they
 arrive or write a Parquet file directly from the response.
 
 - [Quickstart](#quickstart)
-- [User guide](https://github.com/darkstussy/aiochlite/blob/main/docs/README.md)
-- [Type conversion](https://github.com/darkstussy/aiochlite/blob/main/docs/types.md)
+- [Documentation](https://aiochlite.readthedocs.io/en/latest/)
+- [API reference](https://aiochlite.readthedocs.io/en/latest/api.html)
+- [Type conversion](https://aiochlite.readthedocs.io/en/latest/types.html)
 - [Benchmarks](#benchmarks)
-- [Changelog](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md)
+- [Changelog](https://aiochlite.readthedocs.io/en/latest/changelog.html)
 
 ## Installation
 
@@ -119,8 +120,8 @@ users = await client.fetch_rows("SELECT id, name FROM demo_users ORDER BY id")
 print(users)  # [(1, 'Ada'), (2, 'Lin'), (3, 'Sam')]
 ```
 
-`insert()` accepts iterators and async iterators. See [inserting rows](https://github.com/darkstussy/aiochlite/blob/main/docs/inserts.md)
-and [query parameters](https://github.com/darkstussy/aiochlite/blob/main/docs/parameters.md) for more examples.
+`insert()` accepts iterators and async iterators. See [inserting rows](https://aiochlite.readthedocs.io/en/latest/inserts.html)
+and [query parameters](https://aiochlite.readthedocs.io/en/latest/parameters.html) for more examples.
 
 ## Benchmarks
 

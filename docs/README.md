@@ -1,5 +1,7 @@
 # aiochlite user guide
 
+Browse the [documentation](https://aiochlite.readthedocs.io/en/latest/) and [API reference](https://aiochlite.readthedocs.io/en/latest/api.html) on Read the Docs.
+
 Start with [installation](installation.md) and the [quickstart](../README.md#quickstart).
 Run the examples inside the quickstart’s `async with` block unless they create
 their own client.
@@ -39,8 +41,7 @@ and the changelog from the same checkout.
 
 ## Read the Docs
 
-Import `DarkStussy/aiochlite` on Read the Docs with `main` as the default branch.
-The root `.readthedocs.yaml` defines the build. Keep `latest` on `main`.
+Read the Docs builds `latest` from `main` using the root `.readthedocs.yaml` file.
 For future releases, add an [automation rule](https://docs.readthedocs.com/platform/stable/automation-rules.html)
 to activate tags matching `^[0-9]+\.[0-9]+\.[0-9]+$`. The first release tag
 containing the documentation can serve as `stable`. For 1.9.0, use the
