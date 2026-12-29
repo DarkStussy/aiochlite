@@ -6,6 +6,7 @@
 - Python 3.15 support.
 - Decode `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString` and `MultiPolygon` as coordinate
   tuples and nested lists.
+- Decode all eleven `Interval` types as signed integer counts in their original units.
 
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with

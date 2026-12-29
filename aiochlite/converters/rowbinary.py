@@ -597,6 +597,22 @@ def _json_reader(reader: _Reader) -> Any:
     return value if end == len(text) else json.loads(text)  # trailing data or whitespace
 
 
+# Keep the signed count in the declared unit, including calendar units and nanoseconds.
+_INTERVAL_TYPES = (
+    "IntervalNanosecond",
+    "IntervalMicrosecond",
+    "IntervalMillisecond",
+    "IntervalSecond",
+    "IntervalMinute",
+    "IntervalHour",
+    "IntervalDay",
+    "IntervalWeek",
+    "IntervalMonth",
+    "IntervalQuarter",
+    "IntervalYear",
+)
+
+
 _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     "Binary": _binary_reader,
     "Bool": lambda r: r.read_uint8() != 0,
@@ -605,7 +621,7 @@ _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     "Int8": lambda r: r.read_int8(),
     "Int16": lambda r: r.read_int16(),
     "Int32": lambda r: r.read_int32(),
-    "Int64": lambda r: r.read_int64(),
+    **dict.fromkeys(("Int64", *_INTERVAL_TYPES), lambda r: r.read_int64()),
     "Int128": _wide_int_reader(16, signed=True),
     "Int256": _wide_int_reader(32, signed=True),
     "JSON": _json_reader,
@@ -710,7 +726,7 @@ _STRUCT_CODES: dict[str, str] = {
     "Int8": "b",
     "Int16": "h",
     "Int32": "i",
-    "Int64": "q",
+    **dict.fromkeys(("Int64", *_INTERVAL_TYPES), "q"),
     "UInt8": "B",
     "UInt16": "H",
     "UInt32": "I",
@@ -1597,7 +1613,7 @@ _FIXED_SIZES: dict[str, int] = {
     "UInt32": 4,
     "Int32": 4,
     "UInt64": 8,
-    "Int64": 8,
+    **dict.fromkeys(("Int64", *_INTERVAL_TYPES), 8),
     "UInt128": 16,
     "Int128": 16,
     "UInt256": 32,
