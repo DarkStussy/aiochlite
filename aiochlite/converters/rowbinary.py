@@ -532,6 +532,26 @@ def _nested_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], l
     return _read_nested
 
 
+def _variant_handler(ch_type: str, resolve: Callable[[str], Callable[[_Reader], Any]]) -> Callable[[_Reader], Any]:
+    # The discriminant indexes the header order, even after binary_columns rewrites the types.
+    handlers = tuple(resolve(t) for t in split_type_arguments(ch_type[8:-1]))
+
+    def _handle_variant(reader: _Reader) -> Any:
+        index = reader.read_uint8()
+        if index == 0xFF:
+            return None
+        if index >= len(handlers):
+            raise ValueError(f"Invalid Variant discriminant {index} for {ch_type}")
+
+        return handlers[index](reader)
+
+    return _handle_variant
+
+
+def _variant_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], Any]:
+    return _variant_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
+
+
 def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict[Any, Any]]:
     inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
     key_type, value_type = split_type_arguments(inner)
@@ -676,6 +696,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "Map": _map_reader,
     "Nested": _nested_reader,
     "Tuple": _tuple_reader,
+    "Variant": _variant_reader,
 }
 
 
@@ -1716,6 +1737,10 @@ def _tuple_skipper(ch_type: str) -> Callable[[_Reader], None]:
     return _skip_tuple
 
 
+def _variant_skipper(ch_type: str) -> Callable[[_Reader], None]:
+    return _variant_handler(ch_type, _skipper_for_type)
+
+
 _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Array": lambda ch_type: _array_skipper(ch_type[6:-1]),
     "Binary": lambda _: lambda reader: reader.skip(reader.read_varuint()),
@@ -1725,6 +1750,7 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Map": _map_skipper,
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
+    "Variant": _variant_skipper,
     "UUID": lambda _: lambda reader: reader.skip(16),
 }
 

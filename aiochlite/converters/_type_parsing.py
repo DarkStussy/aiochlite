@@ -154,7 +154,7 @@ FIXED_BINARY_TYPE: Final[str] = "FixedBinary"
 _TYPE_WRAPPERS: Final[tuple[str, ...]] = ("Nullable(", "LowCardinality(", "Array(")
 # `SimpleAggregateFunction` belongs here: its aggregate name matches no rule below, so rewriting
 # the argument list leaves the name alone.
-_TYPE_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", "Nested(", SIMPLE_AGGREGATE_PREFIX)
+_TYPE_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", "Nested(", "Variant(", SIMPLE_AGGREGATE_PREFIX)
 
 
 def _rewrite_element(element: str, rewrite: Callable[[str], str]) -> str:
