@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Python 3.15 support.
+
 ### Fixed
 - **A `set` or `frozenset` sent as a parameter or inserted failed with a server error**, such as
   `Code: 130. Array does not start with '[' character`. It fell through to `str()`, which renders
