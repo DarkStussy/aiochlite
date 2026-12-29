@@ -16,7 +16,9 @@ data from Python iterators. For large results, you can stream rows as they
 arrive or write a Parquet file directly from the response.
 
 [Quickstart](#quickstart) · [Reading rows](#reading-rows) ·
-[Inserts](#inserting-rows) · [Exports](#export-formats) ·
+[Inserts](#inserting-rows) · [Parameters](#query-parameters-and-settings) ·
+[Exports](#export-formats) · [Connections](#connections-and-compression) ·
+[Errors](#error-handling) ·
 [Type conversion](#type-conversion) · [Benchmarks](#benchmarks) ·
 [Changelog](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md)
 
@@ -28,6 +30,10 @@ and checks compatibility with 25.8 LTS.
 ```bash
 pip install aiochlite
 ```
+
+This guide follows `main`. If you installed 1.8.2, see the
+[1.8.2 README](https://github.com/darkstussy/aiochlite/blob/1.8.2/README.md)
+or check the [unreleased changes](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md#unreleased).
 
 The client uses `aiohttp` and, on Windows, `tzdata`. To install the optional
 DNS and compression libraries that `aiohttp` supports, run
@@ -152,6 +158,8 @@ propagates it and ClickHouse may already have stored some rows.
 
 ## Query parameters and settings
 
+This example filters the rows [inserted into `demo_users`](#inserting-rows).
+
 Use `{name:Type}` in SQL and pass the values in `params`. ClickHouse binds
 them on the server. Use `settings` to change how ClickHouse runs this query.
 
@@ -166,7 +174,7 @@ print(names)  # [('Ada',), ('Sam',)]
 
 ### External tables
 
-For a join against local data, send an `ExternalTable` with the query.
+To join [`demo_users`](#inserting-rows) with local data, send an `ExternalTable` with the query.
 The table exists only for that request.
 
 ```python
@@ -188,6 +196,8 @@ print(rows)  # [('Ada', 'Support'), ('Sam', 'Sales')]
 `fetch_format()` returns the entire response as `bytes`. For larger files,
 `stream_format()` yields chunks of bytes. Pass the format as the second
 argument. Both methods accept `params`, `settings` and `external_tables`.
+
+Here’s how to export [`demo_users`](#inserting-rows) to CSV and Parquet.
 
 ```python
 query = "SELECT id, name FROM demo_users ORDER BY id"
@@ -248,13 +258,16 @@ except ChClientError as exc:
 | `ChProtocolError` | The client cannot decode the response. |
 | `ChArgumentError` | A query option is invalid, such as a missing column in `binary_columns`. Also a `ValueError`. |
 
+An explicit `FORMAT` clause in a fetch or stream query raises a plain
+`ValueError`. The `ChClientError` handler above won’t catch it.
+
 After a transport error, the server may already have run the query.
 Only retry operations that are safe to repeat.
 
 ## Type conversion
 
-This README tracks `main`. See the [unreleased changes](https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md#unreleased)
-for additions since 1.8.2, including `Nested`, `Variant` and `Dynamic` decoding.
+**Unreleased.** Decoding for `Nested`, `Variant`, `Dynamic`, geometry types,
+intervals, `BFloat16` and 512-bit numbers is available on `main`.
 
 ### ClickHouse to Python
 
@@ -274,7 +287,7 @@ for additions since 1.8.2, including `Nested`, `Variant` and `Dynamic` decoding.
 | `Date` | `date` | |
 | `Date32` | `date` | A year-0 date, which ClickHouse 26.8 allows and `date` cannot hold, raises `ChProtocolError` |
 | `DateTime` | `datetime` | `tzinfo` only if the type includes a timezone |
-| `DateTime64(P)` | `datetime` | `tzinfo` only if the type includes a timezone |
+| `DateTime64(P)` | `datetime` | Same timezone rules as `DateTime`. For `P > 6`, the client truncates to microseconds toward zero. |
 | `Time` | `timedelta` | Signed seconds, supports values beyond 24h |
 | `Time64(P)` | `timedelta` | `timedelta` is microsecond-precision, so `P > 6` is truncated |
 | `IntervalNanosecond` through `IntervalYear` | `int` | Signed count in the declared unit |
@@ -319,7 +332,7 @@ Selecting an `AggregateFunction` or `QBit` column raises `ChProtocolError`.
 
 ### Nested columns
 
-When ClickHouse returns a `Nested(x UInt8, y String)` column, the default result is a list of
+**Unreleased.** When ClickHouse returns a `Nested(x UInt8, y String)` column, the default result is a list of
 tuples such as `[(1, "a"), (2, "b")]`. Set `nested_as_dict=True` on the client to keep the field names.
 
 ```python
@@ -352,8 +365,8 @@ The option applies to every `String` and `FixedString` in the selected columns,
 including map keys, array elements and strings inside `Dynamic`. It preserves
 null padding in `FixedString`. Without it, invalid UTF-8 raises `ChProtocolError`.
 
-Use `binary_columns` with the six [row methods](#reading-rows). Export methods
-already return bytes and reject this option.
+Use `binary_columns` only with the [row methods](#reading-rows). Omit it
+from exports because the client returns the server’s bytes without decoding them.
 
 ### Python to ClickHouse
 
@@ -374,7 +387,8 @@ For query parameters, use the Python type that matches the placeholder.
 | `timedelta` | Signed `HH:MM:SS[.ffffff]` for `Time` or `Time64` |
 | `UUID`, `Decimal` | String representation |
 | `enum.Enum` | The underlying value |
-| `list`, `set`, `frozenset` | Array in iteration order. Use a list when order matters. |
+| `list` | Array in list order |
+| `set`, `frozenset` | **Unreleased.** Array in iteration order. Use a list when order matters. |
 | `tuple`, `dict` | Tuple or map literal |
 | `bytes` | Raw bytes, including invalid UTF-8 |
 | `None` | `NULL` |
