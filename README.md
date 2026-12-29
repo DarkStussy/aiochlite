@@ -455,7 +455,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `int` | |
 | `Int8`, `Int16`, `Int32`, `Int64` | `int` | |
 | `UInt128`, `UInt256`, `Int128`, `Int256` | `int` | |
-| `Float32`, `Float64` | `float` | |
+| `BFloat16`, `Float32`, `Float64` | `float` | |
 | `Decimal(P, S)` | `Decimal` | Precision preserved |
 | `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)` | `Decimal` | Precision preserved |
 | **String** | | |
@@ -491,7 +491,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `JSON` | `Any` | `json.loads()` result |
 | `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
 
-Not supported: `Variant`, `Dynamic`, `BFloat16`, `Nested` (with `flatten_nested=0`),
+Not supported: `Variant`, `Dynamic`, `Nested` (with `flatten_nested=0`),
 `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 
 **Python to ClickHouse conversion:**

@@ -597,6 +597,11 @@ def _json_reader(reader: _Reader) -> Any:
     return value if end == len(text) else json.loads(text)  # trailing data or whitespace
 
 
+def _bfloat16_to_float(bits: int) -> float:
+    # BFloat16 stores the high half of a Float32. Fill the missing low bits with zeros.
+    return struct.unpack("<f", struct.pack("<I", bits << 16))[0]
+
+
 # Keep the signed count in the declared unit, including calendar units and nanoseconds.
 _INTERVAL_TYPES = (
     "IntervalNanosecond",
@@ -614,6 +619,7 @@ _INTERVAL_TYPES = (
 
 
 _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
+    "BFloat16": lambda r: _bfloat16_to_float(r.read_uint16()),
     "Binary": _binary_reader,
     "Bool": lambda r: r.read_uint8() != 0,
     "Float32": lambda r: r.read_float32(),
@@ -760,6 +766,7 @@ def _seconds_to_timedelta(seconds: int) -> timedelta:
 # Fixed-width types whose raw scalar still needs converting. Each entry returns the struct format
 # code plus the converter, or None where the code already yields the value (`FixedBinary`).
 _FIXED_CONVERTERS: dict[str, Callable[[str, str | None], tuple[str, Callable[[Any], Any] | None]]] = {
+    "BFloat16": lambda _ch_type, _tz: ("H", _bfloat16_to_float),
     "Date": lambda _ch_type, _tz: ("H", _days_to_date),
     "Date32": lambda _ch_type, _tz: ("i", _days_to_date32),
     "DateTime": lambda ch_type, tz: ("I", _value_cache(_datetime_converter(ch_type, tz))),
@@ -1618,6 +1625,7 @@ _FIXED_SIZES: dict[str, int] = {
     "Int128": 16,
     "UInt256": 32,
     "Int256": 32,
+    "BFloat16": 2,
     "Float32": 4,
     "Float64": 8,
     "Date": 2,

@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import json
+import math
 import struct
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -1515,3 +1516,20 @@ def test_interval_counts(unit: str, consume: Consumer):
 def test_nullable_interval_in_array():
     body = b"\x02\x01\x00" + struct.pack("<q", -3) + b"\x07"
     assert _decode([("a", "Array(Nullable(IntervalMonth))"), ("id", "UInt8")], body) == [[[None, -3], 7]]
+
+
+@_PARSERS
+def test_bfloat16(consume: Consumer):
+    body = struct.pack("<6H", 0x3FA0, 0xC020, 0x8000, 0x0001, 0x7F80, 0x7FC0)
+    values = consume(_payload([("v", "BFloat16")], body), None)
+    assert values[:5] == [1.25, -2.5, 0.0, 2**-133, math.inf]
+    assert math.copysign(1, values[2]) == -1
+    assert math.isnan(values[5])
+    assert rowbinary._fixed_row_layout(["BFloat16"], None) is not None
+    assert rowbinary._fixed_width("BFloat16") == 2
+
+
+def test_bfloat16_in_mixed_row():
+    columns = [("a", "Array(BFloat16)"), ("v", "Nullable(BFloat16)"), ("s", "String")]
+    body = b"\x02\xa0\x3f\x20\xc0\x00\x80\x3f\x01x"
+    assert _decode(columns, body) == [[[1.25, -2.5], 1.0, "x"]]
