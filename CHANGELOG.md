@@ -8,7 +8,8 @@
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
   the parameter name and guidance on using SQL literals or `insert()`. Previously, `yarl` raised
-  a generic `ValueError` while building the URL.
+  a generic `ValueError` for plain `float` values, while aiochlite converted instances of `float`
+  subclasses to strings.
 - **A `set` or `frozenset` sent as a parameter or inserted failed with a server error**, such as
   `Code: 130. Array does not start with '[' character`. It fell through to `str()`, which renders
   `{1, 2}`, a Python repr the server cannot read. A set now travels as an array, the same as a

@@ -173,7 +173,8 @@ def _parameter_text(value: Any) -> str:
 def _validate_query_param(value: object, param_name: str) -> None:
     if isinstance(value, float) and not math.isfinite(value):
         raise ChArgumentError(
-            f"Query parameter {param_name!r} must be finite, got {value}. Use a SQL literal or insert() instead."
+            f"Query parameter {param_name!r} must be finite, got {float.__repr__(value)}. "
+            "Use a SQL literal or insert() instead."
         )
 
 

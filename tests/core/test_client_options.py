@@ -69,3 +69,12 @@ def test_non_finite_float_subclass_is_rejected_before_string_conversion(value: C
 
 def test_finite_float_subclass_keeps_its_parameter_format():
     assert ChClientCore().build_query_params(params={"v": CustomFloat(1.25)})["param_v"] == "1.25"
+
+
+def test_non_finite_float_error_bypasses_custom_string_conversion():
+    class UnprintableFloat(float):
+        def __str__(self) -> str:
+            raise RuntimeError("Unexpected string conversion")
+
+    with pytest.raises(ChArgumentError, match=r"'limit_value'.*nan"):
+        ChClientCore().build_query_params(params={"limit_value": UnprintableFloat("nan")})
