@@ -5,7 +5,7 @@ import struct
 from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Context, Decimal
 from functools import lru_cache
 from types import CodeType
 from typing import Any, Callable, Generator, Iterable, Literal, Protocol, overload
@@ -363,11 +363,15 @@ def _datetime64_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader
 
 def _decimal_converter(ch_type: str) -> Callable[[int], Decimal]:
     """Raw signed integer -> scaled Decimal."""
-    _, scale = _decimal_meta(ch_type)
+    precision, scale = _decimal_meta(ch_type)
+    # ClickHouse can return the full signed storage range, even beyond the declared precision.
+    # A private context keeps cached values independent of the caller's decimal settings.
+    digits = DECIMAL_PRECISIONS[decimal_size(precision)] + 1
+    scaleb = Context(prec=digits).scaleb
+    exponent = Decimal(-scale)
 
     def _convert(raw: int) -> Decimal:
-        # scaleb would round to the caller's context and cache that result across queries.
-        return Decimal(f"{raw}e-{scale}")
+        return scaleb(raw, exponent)
 
     return _convert
 

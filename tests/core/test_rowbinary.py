@@ -1811,3 +1811,18 @@ def test_dynamic_holding_map_with_array_key(consume: Consumer):
     body = b"\x27\x1e\x01\x01\x01\x01\x01\x02"
     with pytest.raises(ChProtocolError, match="Unhashable map key"):
         consume(_payload([("v", "Dynamic")], body), None)
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("size", "precision", "tag"), [(4, 3, 0x19), (8, 18, 0x1A), (16, 38, 0x1B), (32, 76, 0x1C), (64, 153, 0x3A)]
+)
+def test_decimal_full_storage_range(consume: Consumer, size: int, precision: int, tag: int):
+    limit = 1 << (size * 8 - 1)
+    values = [-limit, 0, limit - 1]
+    expected = [Decimal(f"{raw}e-2").as_tuple() for raw in values]
+    for ch_type, prefix in ((f"Decimal({precision}, 2)", b""), ("Dynamic", bytes([tag, precision, 2]))):
+        body = b"".join(prefix + raw.to_bytes(size, "little", signed=True) for raw in values)
+        with localcontext(prec=3):
+            decoded = consume(_payload([("v", ch_type)], body), None)
+        assert [value.as_tuple() for value in decoded] == expected
