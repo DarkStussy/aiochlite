@@ -1,0 +1,39 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths: &docs-paths
+      - ".github/workflows/docs.yml"
+      - ".readthedocs.yaml"
+      - "aiochlite/**"
+      - "docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "pyproject.toml"
+      - "uv.lock"
+  pull_request:
+    branches: [main]
+    paths: *docs-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Build documentation with warnings as errors
+        run: >-
+          uv run --locked --python 3.12 --isolated --no-dev
+          --with-requirements docs/requirements.txt
+          sphinx-build -W --keep-going -b html docs docs/_build/html

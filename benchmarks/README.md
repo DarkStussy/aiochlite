@@ -19,7 +19,7 @@ Three scripts, from the widest measurement to the narrowest:
 - `fetch_rows.py` times the whole request and reports every round plus their average. The other two fetch the
   payload before any timing starts, so only decoding is measured, and report medians next to the raw series.
 - When refreshing the results, update the measurement date in this file, then update the root
-  [README.md](../README.md) as well.
+  [README.md](../README.md) and [performance guide](../docs/performance.md) as well.
 
 ## IO benchmark: fetch + decode
 

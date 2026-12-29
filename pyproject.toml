@@ -45,7 +45,7 @@ aiohttp-speedups = [
 
 [project.urls]
 Homepage = "https://github.com/darkstussy/aiochlite"
-Documentation = "https://github.com/darkstussy/aiochlite#readme"
+Documentation = "https://github.com/darkstussy/aiochlite/tree/main/docs"
 Changelog = "https://github.com/darkstussy/aiochlite/blob/main/CHANGELOG.md"
 Repository = "https://github.com/darkstussy/aiochlite"
 Issues = "https://github.com/darkstussy/aiochlite/issues"
