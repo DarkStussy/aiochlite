@@ -17,10 +17,12 @@ from aiochlite.exceptions import ChArgumentError, ChProtocolError
 from ._binary_types import read_binary_type
 from ._type_parsing import (
     BINARY_TYPE,
+    DYNAMIC_OPTIONS,
     FIXED_BINARY_TYPE,
     SIMPLE_AGGREGATE_PREFIX,
     extract_base_type,
     extract_timezone,
+    holds_dynamic,
     holds_text,
     nested_as_tuples,
     parse_timezone,
@@ -205,6 +207,9 @@ def _decimal_meta(ch_type: str) -> tuple[int, int]:
     elif ch_type.startswith("Decimal256"):
         precision = 76
         scale = int(parts[0])
+    elif ch_type.startswith("Decimal512"):
+        precision = 153
+        scale = int(parts[0])
     else:
         precision = int(parts[0])
         scale = int(parts[1])
@@ -221,6 +226,8 @@ def _decimal_size(precision: int) -> int:
         return 16
     if precision <= 76:
         return 32
+    if precision <= 153:
+        return 64
 
     raise ValueError(f"Unsupported Decimal precision: {precision}")
 
@@ -383,7 +390,10 @@ def _datetime64_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader
 
 def _decimal_converter(ch_type: str) -> Callable[[int], Decimal]:
     """Raw signed integer -> scaled Decimal."""
-    _, scale = _decimal_meta(ch_type)
+    precision, scale = _decimal_meta(ch_type)
+    # scaleb rounds wide values to the active Decimal context (28 digits by default).
+    if precision > 18:
+        return lambda raw: Decimal(f"{raw}e-{scale}")
 
     def _convert(raw: int) -> Decimal:
         return Decimal(raw).scaleb(-scale)
@@ -423,7 +433,7 @@ def _fixedstring_reader(ch_type: str) -> Callable[[_Reader], str]:
 
 
 def _wide_int_reader(size: int, *, signed: bool) -> Callable[[_Reader], int]:
-    """Int128/Int256 and their unsigned forms, which `struct` has no code for."""
+    """Wide integers, which `struct` has no code for."""
 
     def _read_wide_int(reader: _Reader) -> int:
         return int.from_bytes(reader._read(size), "little", signed=signed)
@@ -553,13 +563,8 @@ def _variant_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], 
     return _variant_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
 
 
-# Internal names carry both client options through cached readers until the type is known.
-_DYNAMIC_TYPES = ("Dynamic", "TupleDynamic", "BinaryDynamic", "BinaryTupleDynamic")
-
-
 def _dynamic_handler(ch_type: str, resolve: Callable[[str], Callable[[_Reader], Any]]) -> Callable[[_Reader], Any]:
-    binary = ch_type.startswith("Binary")
-    tuples = "TupleDynamic" in ch_type
+    binary, tuples = DYNAMIC_OPTIONS[extract_base_type(ch_type)]
 
     def _read_dynamic(reader: _Reader) -> Any:
         value_type = read_binary_type(reader)
@@ -585,6 +590,7 @@ def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict
     key_type, value_type = split_type_arguments(inner)
     key_reader = _reader_for_type(key_type, server_tz)
     value_reader = _reader_for_type(value_type, server_tz)
+    dynamic_keys = holds_dynamic(key_type)
 
     def _read_map(reader: _Reader) -> dict[Any, Any]:
         count = reader.read_varuint()
@@ -592,6 +598,12 @@ def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict
         for _ in range(count):
             key = key_reader(reader)
             value = value_reader(reader)
+            if dynamic_keys:
+                try:
+                    if key in out:
+                        raise ChProtocolError("Dynamic map keys collide in a Python dict")
+                except TypeError as error:
+                    raise ChProtocolError("Unhashable Dynamic map key") from error
             out[key] = value
         return out
 
@@ -690,6 +702,7 @@ _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     **dict.fromkeys(("Int64", *_INTERVAL_TYPES), lambda r: r.read_int64()),
     "Int128": _wide_int_reader(16, signed=True),
     "Int256": _wide_int_reader(32, signed=True),
+    "Int512": _wide_int_reader(64, signed=True),
     "JSON": _json_reader,
     # `SELECT NULL` types as Nullable(Nothing): the null flag is the whole value.
     "Nothing": lambda _r: None,
@@ -700,6 +713,7 @@ _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     "UInt64": lambda r: r.read_uint64(),
     "UInt128": _wide_int_reader(16, signed=False),
     "UInt256": _wide_int_reader(32, signed=False),
+    "UInt512": _wide_int_reader(64, signed=False),
 }
 
 _COMPLEX_READERS: dict[str, Callable[[str], Callable[[_Reader], Any]]] = {
@@ -725,7 +739,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "Nested": _nested_reader,
     "Tuple": _tuple_reader,
     "Variant": _variant_reader,
-    **dict.fromkeys(_DYNAMIC_TYPES, _dynamic_reader),
+    **dict.fromkeys(DYNAMIC_OPTIONS, _dynamic_reader),
 }
 
 
@@ -802,9 +816,9 @@ _STRUCT_CODES: dict[str, str] = {
     "UInt64": "Q",
 }
 
-# 16- and 32-byte decimals have no integer code, so they travel as raw bytes and are widened
+# 16-, 32- and 64-byte decimals have no integer code, so they travel as raw bytes and are widened
 # by their converter.
-_DECIMAL_STRUCT_CODES: dict[int, str] = {4: "i", 8: "q", 16: "16s", 32: "32s"}
+_DECIMAL_STRUCT_CODES: dict[int, str] = {4: "i", 8: "q", 16: "16s", 32: "32s", 64: "64s"}
 
 
 def _days_to_date(days: int) -> date:
@@ -839,8 +853,10 @@ _FIXED_CONVERTERS: dict[str, Callable[[str, str | None], tuple[str, Callable[[An
     # Raw bytes for the same reason the wide decimals are.
     "Int128": lambda _ch_type, _tz: ("16s", _signed_int_from_bytes),
     "Int256": lambda _ch_type, _tz: ("32s", _signed_int_from_bytes),
+    "Int512": lambda _ch_type, _tz: ("64s", _signed_int_from_bytes),
     "UInt128": lambda _ch_type, _tz: ("16s", _unsigned_int_from_bytes),
     "UInt256": lambda _ch_type, _tz: ("32s", _unsigned_int_from_bytes),
+    "UInt512": lambda _ch_type, _tz: ("64s", _unsigned_int_from_bytes),
     "FixedBinary": lambda ch_type, _tz: (f"{_fixedstring_size(ch_type)}s", None),
     "FixedString": lambda ch_type, _tz: (f"{_fixedstring_size(ch_type)}s", _fixedstring_from_bytes),
     "IPv4": lambda _ch_type, _tz: ("I", ipaddress.IPv4Address),
@@ -1698,7 +1714,9 @@ _FIXED_SIZES: dict[str, int] = {
     "UInt128": 16,
     "Int128": 16,
     "UInt256": 32,
+    "UInt512": 64,
     "Int256": 32,
+    "Int512": 64,
     "BFloat16": 2,
     "Float32": 4,
     "Float64": 8,
@@ -1785,7 +1803,7 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
     "Variant": _variant_skipper,
-    **dict.fromkeys(_DYNAMIC_TYPES, _dynamic_skipper),
+    **dict.fromkeys(DYNAMIC_OPTIONS, _dynamic_skipper),
     "UUID": lambda _: lambda reader: reader.skip(16),
 }
 

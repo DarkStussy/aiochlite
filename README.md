@@ -472,10 +472,10 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | **Numeric** | | |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `int` | |
 | `Int8`, `Int16`, `Int32`, `Int64` | `int` | |
-| `UInt128`, `UInt256`, `Int128`, `Int256` | `int` | |
+| `UInt128`, `UInt256`, `UInt512`, `Int128`, `Int256`, `Int512` | `int` | |
 | `BFloat16`, `Float32`, `Float64` | `float` | |
 | `Decimal(P, S)` | `Decimal` | Precision preserved |
-| `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)` | `Decimal` | Precision preserved |
+| `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`, `Decimal512(S)` | `Decimal` | Precision preserved |
 | **String** | | |
 | `String` | `str` | `bytes` via [`binary_columns`](#binary-columns) |
 | `FixedString(N)` | `str` | Null padding stripped; `bytes` via [`binary_columns`](#binary-columns) |
@@ -510,7 +510,15 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `SimpleAggregateFunction(f, T)` | `T` | Transparent wrapper |
 | **Other** | | |
 | `JSON` | `Any` | `json.loads()` result |
-| `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
+| `Nothing` | `None` | A bare `NULL` has type `Nullable(Nothing)`. Inside `Dynamic`, `Nothing` represents NULL. |
+
+Each `Dynamic` type descriptor can contain up to 64 levels, counting the outer type and the innermost
+element. For example, 63 nested arrays around a scalar use all 64 levels.
+
+If a map key contains `Dynamic`, each decoded key must be hashable and unique in Python.
+For example, `true` and `1` compare equal as dictionary keys. The client raises `ChProtocolError`
+for either a collision or an unhashable key. Use `mapKeys` and `mapValues` to retrieve such maps
+as two arrays.
 
 Not supported: `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 

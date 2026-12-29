@@ -36,8 +36,11 @@ _SCALARS = {
     0x2D: "Bool",
     0x31: "BFloat16",
     0x32: "Time",
+    0x38: "UInt512",
+    0x39: "Int512",
 }
-_DECIMAL_PRECISIONS = ((1, 9), (10, 18), (19, 38), (39, 76))
+_DECIMAL_PRECISIONS = {0x19: (1, 9), 0x1A: (10, 18), 0x1B: (19, 38), 0x1C: (39, 76), 0x3A: (77, 153)}
+_MAX_DEPTH = 64
 _WRAPPERS = {0x1E: "Array", 0x23: "Nullable", 0x26: "LowCardinality"}
 _CONTAINERS = {0x1F: "Tuple", 0x20: "Tuple", 0x2A: "Variant", 0x2F: "Nested"}
 
@@ -54,6 +57,62 @@ def _enum(reader: _Reader, index: int) -> str:
         name = _quote(reader.read_string(), "'")
         items.append(f"{name} = {read_number()}")
     return f"Enum{8 if index == 0x17 else 16}({', '.join(items)})"
+
+
+# Aggregate parameters have a separate set of tags from BinaryTypeIndex.
+_PARAMETER_WIDTHS = {
+    0x00: 0,
+    0x03: 16,
+    0x04: 16,
+    0x05: 32,
+    0x06: 32,
+    0x07: 8,
+    0x10: 4,
+    0x11: 16,
+    0x12: 16,
+    0x13: 1,
+    0x17: 64,
+    0x18: 64,
+    0xFE: 0,
+    0xFF: 0,
+}
+_PARAMETER_DECIMALS = {0x08: 4, 0x09: 8, 0x0A: 16, 0x0B: 32, 0x16: 64}
+
+
+def _check_depth(depth: int) -> None:
+    if depth >= _MAX_DEPTH:
+        raise ValueError("Dynamic type nesting too deep")
+
+
+def _skip_parameter(reader: _Reader, depth: int) -> None:
+    _check_depth(depth)
+    tag = reader.read_uint8()
+    if tag in _PARAMETER_WIDTHS:
+        reader.skip(_PARAMETER_WIDTHS[tag])
+    elif tag in (0x01, 0x02):
+        reader.read_varuint()
+    elif tag in _PARAMETER_DECIMALS:
+        reader.read_varuint()  # scale
+        reader.skip(_PARAMETER_DECIMALS[tag])
+    elif tag in (0x0C, 0x15):  # string or aggregate state (name, data)
+        for _ in range(2 if tag == 0x15 else 1):
+            reader.skip(reader.read_varuint())
+    elif tag in (0x0D, 0x0E, 0x0F, 0x14):  # array, tuple, map, object
+        for _ in range(reader.read_varuint()):
+            if tag == 0x0F:
+                _skip_parameter(reader, depth + 1)
+            elif tag == 0x14:
+                reader.skip(reader.read_varuint())
+            _skip_parameter(reader, depth + 1)
+    else:
+        raise ValueError(f"Unsupported Dynamic aggregate parameter 0x{tag:02x}")
+
+
+def _time_scale(reader: _Reader) -> int:
+    scale = reader.read_uint8()
+    if scale > 9:
+        raise ValueError(f"Invalid Dynamic time scale {scale}")
+    return scale
 
 
 def _json_type(reader: _Reader, depth: int) -> str:
@@ -76,24 +135,23 @@ def _json_type(reader: _Reader, depth: int) -> str:
 
 def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR0911, PLR0912
     """Build the same cache key as a column header, consuming only the descriptor."""
-    if depth >= 64:
-        raise ValueError("Dynamic type nesting too deep")
+    _check_depth(depth)
     index = reader.read_uint8()
     if index in _SCALARS:
         return _SCALARS[index]
     if index == 0x12:
         return f"DateTime('{reader.read_string()}')"
     if index == 0x13:
-        return f"DateTime64({reader.read_uint8()})"
+        return f"DateTime64({_time_scale(reader)})"
     if index == 0x14:
-        return f"DateTime64({reader.read_uint8()}, '{reader.read_string()}')"
+        return f"DateTime64({_time_scale(reader)}, '{reader.read_string()}')"
     if index == 0x16:
         return f"FixedString({reader.read_varuint()})"
     if index in (0x17, 0x18):
         return _enum(reader, index)
-    if 0x19 <= index <= 0x1C:
+    if index in _DECIMAL_PRECISIONS:
         precision, scale = reader.read_uint8(), reader.read_uint8()
-        minimum, maximum = _DECIMAL_PRECISIONS[index - 0x19]
+        minimum, maximum = _DECIMAL_PRECISIONS[index]
         if not minimum <= precision <= maximum or scale > precision:
             raise ValueError("Invalid Dynamic decimal precision or scale")
         return f"Decimal({precision}, {scale})"
@@ -121,11 +179,13 @@ def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR
         return name
     if index == 0x2E:
         reader.skip(reader.read_varuint())  # function name
-        if reader.read_varuint() or reader.read_varuint() != 1:
-            raise ValueError("Unsupported Dynamic SimpleAggregateFunction parameters")
+        for _ in range(reader.read_varuint()):
+            _skip_parameter(reader, depth + 1)
+        if reader.read_varuint() != 1:
+            raise ValueError("Invalid Dynamic SimpleAggregateFunction argument count")
         return read_binary_type(reader, depth + 1)
     if index == 0x30:
         return _json_type(reader, depth)
     if index == 0x34:
-        return f"Time64({reader.read_uint8()})"
+        return f"Time64({_time_scale(reader)})"
     raise ValueError(f"Unsupported Dynamic type index 0x{index:02x}")
