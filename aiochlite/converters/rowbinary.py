@@ -17,9 +17,11 @@ from aiochlite.exceptions import ChArgumentError, ChProtocolError
 from ._binary_types import read_binary_type
 from ._type_parsing import (
     BINARY_TYPE,
+    DECIMAL_PRECISIONS,
     DYNAMIC_OPTIONS,
     FIXED_BINARY_TYPE,
     SIMPLE_AGGREGATE_PREFIX,
+    decimal_size,
     extract_base_type,
     extract_timezone,
     holds_dynamic,
@@ -191,45 +193,15 @@ class _BinaryReader:
         self._pos = end
 
 
+_DECIMAL_ALIASES = {f"Decimal{size * 8}": precision for size, precision in DECIMAL_PRECISIONS.items()}
+
+
 def _decimal_meta(ch_type: str) -> tuple[int, int]:
-    inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
-    parts = [p.strip() for p in inner.split(",")]
-
-    if ch_type.startswith("Decimal32"):
-        precision = 9
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal64"):
-        precision = 18
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal128"):
-        precision = 38
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal256"):
-        precision = 76
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal512"):
-        precision = 153
-        scale = int(parts[0])
-    else:
-        precision = int(parts[0])
-        scale = int(parts[1])
-
-    return precision, scale
-
-
-def _decimal_size(precision: int) -> int:
-    if precision <= 9:
-        return 4
-    if precision <= 18:
-        return 8
-    if precision <= 38:
-        return 16
-    if precision <= 76:
-        return 32
-    if precision <= 153:
-        return 64
-
-    raise ValueError(f"Unsupported Decimal precision: {precision}")
+    name, _, args = ch_type.partition("(")
+    if name in _DECIMAL_ALIASES:
+        return _DECIMAL_ALIASES[name], int(args[:-1])
+    precision, scale = args[:-1].split(",")
+    return int(precision), int(scale)
 
 
 _EPOCH_DATE = date(1970, 1, 1)
@@ -390,20 +362,18 @@ def _datetime64_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader
 
 def _decimal_converter(ch_type: str) -> Callable[[int], Decimal]:
     """Raw signed integer -> scaled Decimal."""
-    precision, scale = _decimal_meta(ch_type)
-    # scaleb rounds wide values to the active Decimal context (28 digits by default).
-    if precision > 18:
-        return lambda raw: Decimal(f"{raw}e-{scale}")
+    _, scale = _decimal_meta(ch_type)
 
     def _convert(raw: int) -> Decimal:
-        return Decimal(raw).scaleb(-scale)
+        # scaleb would round to the caller's context and cache that result across queries.
+        return Decimal(f"{raw}e-{scale}")
 
     return _convert
 
 
 def _decimal_reader(ch_type: str) -> Callable[[_Reader], Decimal]:
     precision, _ = _decimal_meta(ch_type)
-    size = _decimal_size(precision)
+    size = decimal_size(precision)
     # Reached through `_reader_for_type`, so this converter outlives the query that built it.
     _dec = lru_cache(maxsize=_VALUE_CACHE_SIZE)(_decimal_converter(ch_type))
 
@@ -598,13 +568,12 @@ def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict
         for _ in range(count):
             key = key_reader(reader)
             value = value_reader(reader)
-            if dynamic_keys:
-                try:
-                    if key in out:
-                        raise ChProtocolError("Dynamic map keys collide in a Python dict")
-                except TypeError as error:
-                    raise ChProtocolError("Unhashable Dynamic map key") from error
-            out[key] = value
+            try:
+                if dynamic_keys and key in out:
+                    raise ChProtocolError("Dynamic map keys collide in a Python dict")
+                out[key] = value
+            except TypeError as error:
+                raise ChProtocolError("Unhashable map key") from error
         return out
 
     return _read_map
@@ -896,7 +865,7 @@ def _fixed_field(ch_type: str, server_tz: str | None) -> tuple[str, Callable[[An
 
     if base.startswith("Decimal"):
         precision, _ = _decimal_meta(unwrapped)
-        size = _decimal_size(precision)
+        size = decimal_size(precision)
         decimal_code = _DECIMAL_STRUCT_CODES.get(size)
         if decimal_code is None:
             return None
@@ -1840,8 +1809,8 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
 
     if base.startswith("Decimal"):
         precision, _scale = _decimal_meta(ch_type)
-        decimal_size = _decimal_size(precision)
-        return lambda reader: reader.skip(decimal_size)
+        width = decimal_size(precision)
+        return lambda reader: reader.skip(width)
 
     handler = _COMPLEX_SKIPPERS.get(base)
     if handler is not None:
@@ -1873,7 +1842,7 @@ def _fixed_width(ch_type: str) -> int | None:
         return _fixedstring_size(unwrapped)
     if base.startswith("Decimal"):
         precision, _ = _decimal_meta(unwrapped)
-        return _decimal_size(precision)
+        return decimal_size(precision)
 
     return None
 

@@ -15,6 +15,17 @@ _DATETIME_TZ_RE: Final[re.Pattern[str]] = re.compile(
 SIMPLE_AGGREGATE_PREFIX: Final[str] = "SimpleAggregateFunction("
 
 
+# Storage width in bytes and the largest precision that fits in that width.
+DECIMAL_PRECISIONS: Final = {4: 9, 8: 18, 16: 38, 32: 76, 64: 153}
+
+
+def decimal_size(precision: int) -> int:
+    for size, limit in DECIMAL_PRECISIONS.items():
+        if 0 < precision <= limit:
+            return size
+    raise ValueError(f"Unsupported Decimal precision: {precision}")
+
+
 def simple_aggregate_element(ch_type: str) -> str:
     """The `T` of `SimpleAggregateFunction(func, T)`: what the wire carries."""
     arguments = split_type_arguments(ch_type[len(SIMPLE_AGGREGATE_PREFIX) : -1])

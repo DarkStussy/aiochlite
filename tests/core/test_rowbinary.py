@@ -4,7 +4,7 @@ import json
 import math
 import struct
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any, AsyncIterator, Callable
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -1662,6 +1662,7 @@ def test_variant_keeps_header_order_after_nested_rewrite(as_dict: bool):
         (b"\x1f\x02\x01\x23\x15\x07\x01", (7, None)),
         (b"\x20\x01\x03a,b\x26\x15\x02hi", ("hi",)),
         (b"\x22\x06" + struct.pack("<q", -3), -3),
+        (b"\x22\x0a" + struct.pack("<q", 1), 1),  # IntervalYear
         (b"\x27\x15\x2b\x20\x02\x01a\x01\x2a\x01b\x00", {"a": 42, "b": None}),
         (b"\x2a\x02\x15\x01\x01\x07", 7),
         (b"\x2c\x05Point" + struct.pack("<dd", 1, 2), (1.0, 2.0)),
@@ -1792,3 +1793,20 @@ def test_dynamic_depth_boundary(consume: Consumer):
 def test_unsupported_decimal_precision():
     with pytest.raises(ValueError, match="Unsupported Decimal precision: 154"):
         parse_rowbinary_with_names_and_types(_payload([("v", "Decimal(154, 0)")], bytes(64)))
+
+
+@_PARSERS
+def test_decimal_context_does_not_affect_cached_values(consume: Consumer):
+    value = struct.pack("<i", 1234567)
+    for ch_type, body in (("Dynamic", b"\x19\x09\x02" + value), ("Decimal32(2)", value)):
+        payload = _payload([("v", ch_type)], body)
+        for precision in (3, 28):
+            with localcontext(prec=precision):
+                assert consume(payload, "UTC") == [Decimal("12345.67")]
+
+
+@_PARSERS
+def test_dynamic_holding_map_with_array_key(consume: Consumer):
+    body = b"\x27\x1e\x01\x01\x01\x01\x01\x02"
+    with pytest.raises(ChProtocolError, match="Unhashable map key"):
+        consume(_payload([("v", "Dynamic")], body), None)

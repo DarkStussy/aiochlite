@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ._type_parsing import decimal_size
+
 if TYPE_CHECKING:
     from .rowbinary import _Reader
 
@@ -39,7 +41,7 @@ _SCALARS = {
     0x38: "UInt512",
     0x39: "Int512",
 }
-_DECIMAL_PRECISIONS = {0x19: (1, 9), 0x1A: (10, 18), 0x1B: (19, 38), 0x1C: (39, 76), 0x3A: (77, 153)}
+_DECIMAL_WIDTHS = {0x19: 4, 0x1A: 8, 0x1B: 16, 0x1C: 32, 0x3A: 64}
 _MAX_DEPTH = 64
 _WRAPPERS = {0x1E: "Array", 0x23: "Nullable", 0x26: "LowCardinality"}
 _CONTAINERS = {0x1F: "Tuple", 0x20: "Tuple", 0x2A: "Variant", 0x2F: "Nested"}
@@ -149,10 +151,9 @@ def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR
         return f"FixedString({reader.read_varuint()})"
     if index in (0x17, 0x18):
         return _enum(reader, index)
-    if index in _DECIMAL_PRECISIONS:
+    if index in _DECIMAL_WIDTHS:
         precision, scale = reader.read_uint8(), reader.read_uint8()
-        minimum, maximum = _DECIMAL_PRECISIONS[index]
-        if not minimum <= precision <= maximum or scale > precision:
+        if decimal_size(precision) != _DECIMAL_WIDTHS[index] or scale > precision:
             raise ValueError("Invalid Dynamic decimal precision or scale")
         return f"Decimal({precision}, {scale})"
     if index in _WRAPPERS:

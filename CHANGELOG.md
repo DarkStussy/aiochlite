@@ -16,7 +16,7 @@
 - Decode `UInt512`, `Int512` and `Decimal512` values.
 
 ### Fixed
-- Preserve all digits of wide decimals when their precision exceeds the Python decimal context.
+- Preserve all digits of decimals when their precision exceeds the Python decimal context.
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
   the parameter name and guidance on using SQL literals or `insert()`. Previously, `yarl` raised
   a generic `ValueError` for plain `float` values, while aiochlite converted instances of `float`
