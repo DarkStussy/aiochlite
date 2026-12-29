@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.9.0 (2026-12-29)
+
 ### Added
 - Python 3.15 support.
 - Decode `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString` and `MultiPolygon` as coordinate
@@ -15,20 +17,17 @@
   Dynamic map keys that collide in Python or cannot be hashed raise `ChProtocolError`.
 - Decode `UInt512`, `Int512` and `Decimal512` values.
 
-### Deprecated
-- `AsyncChClient.fetch_parquet()` and `AsyncChClient.stream_parquet()` remain available in 1.x.
-  Before 2.0.0, switch to `fetch_format(query, "Parquet")` and `stream_format(query, "Parquet")`.
+### Changed
+- The deprecation warnings for `fetch_parquet()` and `stream_parquet()` now specify removal
+  in 2.0.0. Both methods remain available in 1.x. To migrate, use
+  `fetch_format(query, "Parquet")` and `stream_format(query, "Parquet")`.
 
 ### Fixed
 - Preserve all digits of decimals when their precision exceeds the Python decimal context.
-- Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
-  the parameter name and guidance on using SQL literals or `insert()`. Previously, `yarl` raised
-  a generic `ValueError` for plain `float` values, while aiochlite converted instances of `float`
-  subclasses to strings.
-- **A `set` or `frozenset` sent as a parameter or inserted failed with a server error**, such as
-  `Code: 130. Array does not start with '[' character`. It fell through to `str()`, which renders
-  `{1, 2}`, a Python repr the server cannot read. A set now travels as an array, the same as a
-  `list`, at any level of nesting. Its elements keep the set's iteration order, which is arbitrary.
+- Raise `ChArgumentError` with the parameter name for non-finite scalar float parameters.
+  Use SQL literals or `insert()` for `nan`, `inf` and `-inf`.
+- Serialize `set` and `frozenset` as arrays in query parameters and inserts, including
+  inside nested containers. Use a list when element order matters.
 
 ## 1.8.2 (2026-09-02)
 
