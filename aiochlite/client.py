@@ -457,12 +457,12 @@ class AsyncChClient:
     ) -> AsyncIterator[bytes]:
         """Execute query and stream the result encoded in the given ClickHouse output format.
 
+        If you stop reading early, use ``contextlib.aclosing`` to close the
+        generator and release the HTTP response when you leave the block.
+
         Args:
             query (str): Query without a FORMAT clause.
             format_name (ExportFormat): ClickHouse output format, e.g. `"Parquet"`, `"CSVWithNames"`, `"JSONEachRow"`.
-
-        Leaving the loop early keeps the response open until the generator is closed;
-        `contextlib.aclosing` does that on the spot.
 
         Yields:
             bytes: Undecoded payload chunks as returned by the server.
