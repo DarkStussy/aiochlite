@@ -515,6 +515,10 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 Each `Dynamic` type descriptor can contain up to 64 levels, counting the outer type and the innermost
 element. For example, 63 nested arrays around a scalar use all 64 levels.
 
+For custom types inside `Dynamic`, the decoder supports the geo types listed above.
+Other custom types such as `MultiPoint` and `Geometry` can appear in typed JSON paths
+because ClickHouse sends the entire JSON value as text.
+
 If a map key contains `Dynamic`, each decoded key must be hashable and unique in Python.
 For example, `true` and `1` compare equal as dictionary keys. The client raises `ChProtocolError`
 for either a collision or an unhashable key. Use `mapKeys` and `mapValues` to retrieve such maps

@@ -229,10 +229,14 @@ def to_binary_type(ch_type: str) -> str:
     return _rewrite_container(unwrapped, to_binary_type)
 
 
+def may_hold_nested(ch_type: str) -> bool:
+    return "Nested(" in ch_type or "Dynamic" in ch_type
+
+
 @lru_cache(maxsize=256)
 def nested_as_tuples(ch_type: str) -> str:
     """Use the Array(Tuple(...)) decoder for Nested, including inside other containers."""
-    if "Nested(" not in ch_type and "Dynamic" not in ch_type:
+    if not may_hold_nested(ch_type):
         return ch_type
     options = DYNAMIC_OPTIONS.get(ch_type.partition("(")[0])
     if options:

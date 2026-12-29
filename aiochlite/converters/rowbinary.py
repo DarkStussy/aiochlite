@@ -27,6 +27,7 @@ from ._type_parsing import (
     extract_timezone,
     holds_dynamic,
     holds_text,
+    may_hold_nested,
     nested_as_tuples,
     parse_timezone,
     simple_aggregate_element,
@@ -1527,7 +1528,7 @@ def decode_types(
         ChArgumentError: If a name is not a result column or holds no text.
     """
     # The rewritten schema is also the decoder cache key. Keep the original header intact.
-    if not nested_as_dict and any("Nested(" in tp or "Dynamic" in tp for tp in types):
+    if not nested_as_dict and any(map(may_hold_nested, types)):
         types = [nested_as_tuples(tp) for tp in types]
 
     if not binary_columns:

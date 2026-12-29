@@ -52,10 +52,24 @@ def _quote(name: str, delimiter: str) -> str:
     return delimiter + escaped + delimiter
 
 
-def _enum(reader: _Reader, index: int) -> str:
+def _descriptor_string(reader: _Reader, *, metadata_only: bool) -> str:
+    # Typed JSON paths have no separate binary value. Unused labels can be arbitrary bytes.
+    if metadata_only:
+        reader.skip(reader.read_varuint())
+        return ""
+    return reader.read_string()
+
+
+def _enum(reader: _Reader, index: int, *, metadata_only: bool) -> str:
+    count = reader.read_varuint()
+    if metadata_only:
+        width = 1 if index == 0x17 else 2
+        for _ in range(count):
+            reader.skip(reader.read_varuint() + width)
+        return ""
     read_number = reader.read_int8 if index == 0x17 else reader.read_int16
     items: list[str] = []
-    for _ in range(reader.read_varuint()):
+    for _ in range(count):
         name = _quote(reader.read_string(), "'")
         items.append(f"{name} = {read_number()}")
     return f"Enum{8 if index == 0x17 else 16}({', '.join(items)})"
@@ -152,7 +166,7 @@ def read_binary_type(  # noqa: C901, PLR0911, PLR0912
     if index == 0x16:
         return f"FixedString({reader.read_varuint()})"
     if index in (0x17, 0x18):
-        return _enum(reader, index)
+        return _enum(reader, index, metadata_only=metadata_only)
     if index in _DECIMAL_WIDTHS:
         precision, scale = reader.read_uint8(), reader.read_uint8()
         if decimal_size(precision) != _DECIMAL_WIDTHS[index] or scale > precision:
@@ -163,7 +177,9 @@ def read_binary_type(  # noqa: C901, PLR0911, PLR0912
     if index in _CONTAINERS:
         fields: list[str] = []
         for _ in range(reader.read_varuint()):
-            name = _quote(reader.read_string(), "`") + " " if index in (0x20, 0x2F) else ""
+            name = ""
+            if index in (0x20, 0x2F):
+                name = _quote(_descriptor_string(reader, metadata_only=metadata_only), "`") + " "
             fields.append(name + read_binary_type(reader, depth + 1, metadata_only=metadata_only))
         return f"{_CONTAINERS[index]}({', '.join(fields)})"
     if index == 0x22:
@@ -178,12 +194,8 @@ def read_binary_type(  # noqa: C901, PLR0911, PLR0912
         reader.read_uint8()  # max_types
         return "Dynamic"
     if index == 0x2C:
-        if metadata_only:
-            # Typed JSON paths have no separate binary value, even inside containers.
-            reader.skip(reader.read_varuint())
-            return ""
-        name = reader.read_string()
-        if name not in GEO_TYPES:
+        name = _descriptor_string(reader, metadata_only=metadata_only)
+        if not metadata_only and name not in GEO_TYPES:
             raise ValueError("Invalid Dynamic custom type name")
         return name
     if index == 0x2E:

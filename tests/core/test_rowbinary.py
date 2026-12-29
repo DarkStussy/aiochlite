@@ -1847,6 +1847,8 @@ def test_decimal_ignores_modified_default_context(consume: Consumer, monkeypatch
 @pytest.mark.parametrize(
     ("descriptor", "value"),
     [
+        (b"\x17\x02\x02ok\x01\x01\xff\x02", "ok"),
+        (b"\x18\x02\x02ok\x01\x00\x01\xff\x02\x00", "ok"),
         (b"\x2c" + _encode_string("MultiPoint"), []),
         (b"\x2c" + _encode_string("Geometry"), None),
         (b"\x1e\x2c" + _encode_string("MultiPoint"), [[]]),
@@ -1854,7 +1856,7 @@ def test_decimal_ignores_modified_default_context(consume: Consumer, monkeypatch
         (b"\x1f\x02\x2c" + _encode_string("MultiPoint") + b"\x01", [[], 0]),
     ],
 )
-def test_dynamic_json_custom_path_types(consume: Consumer, descriptor: bytes, value: Any):
+def test_dynamic_json_path_metadata(consume: Consumer, descriptor: bytes, value: Any):
     header = b"\x30\x00\x80\x08\x20\x01\x01x" + descriptor + b"\x00\x00"
     body = header + _encode_string(json.dumps({"x": value})) + b"\x01\x07"
     assert consume(_payload([("v", "Dynamic")], body), None) == [{"x": value}, 7]
