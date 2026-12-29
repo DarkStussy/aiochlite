@@ -1553,15 +1553,17 @@ async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
     ]
 
 
-@_PARSERS
-def test_nested_fields(consume: Consumer):
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+@pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
+def test_nested_fields(lazy: bool, as_dict: bool):
     ch_type = r"Nested(`a\`b` UInt8, `код, x` Tuple(v String), tags Array(UInt8))"
     body = b"\x01\x07\x01x\x02\x03\x04\x00"
     payload = _payload([("items", ch_type)], body)
-    assert consume(payload, None) == [[(7, ("x",), [3, 4])], []]
-    _, types, rows = parse_rowbinary_with_names_and_types(payload, nested_as_dict=True)
+    parse = parse_rowbinary_with_names_and_types_lazy if lazy else parse_rowbinary_with_names_and_types
+    _, types, rows = parse(payload, nested_as_dict=as_dict)
     assert types == [ch_type]
-    assert [row[0] for row in rows] == [[{"a`b": 7, "код, x": ("x",), "tags": [3, 4]}], []]
+    expected = {"a`b": 7, "код, x": ("x",), "tags": [3, 4]} if as_dict else (7, ("x",), [3, 4])
+    assert [row[0] for row in rows] == [[expected], []]
 
 
 def test_nested_as_dict_rejects_an_unnamed_field():
@@ -1590,7 +1592,7 @@ def test_nested_uses_compiled_array_decoder_by_default():
 @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
 @pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
 async def test_nested_streamed_one_byte_at_a_time(lazy: bool, as_dict: bool):
-    columns = [("items", "Nested(x UInt8, y Nullable(String))"), ("id", "UInt8")]
+    columns = [("items", "Nested(x UInt8, `tag, name` Nullable(String))"), ("id", "UInt8")]
     body = b"\x02\x01\x00\x01a\x02\x01\x07\x00\x09"
 
     async def _chunks():
@@ -1600,5 +1602,5 @@ async def test_nested_streamed_one_byte_at_a_time(lazy: bool, as_dict: bool):
     parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy, nested_as_dict=as_dict)
     rows = [row async for row in parser.rows()]
     assert [row[1] for row in rows] == [7, 9]
-    expected = [{"x": 1, "y": "a"}, {"x": 2, "y": None}] if as_dict else [(1, "a"), (2, None)]
+    expected = [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}] if as_dict else [(1, "a"), (2, None)]
     assert [row[0] for row in rows] == [expected, []]

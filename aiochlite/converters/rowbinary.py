@@ -1723,7 +1723,6 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Time64": lambda _: lambda reader: reader.skip(8),
     "JSON": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Map": _map_skipper,
-    "Nested": lambda ch_type: _array_skipper(f"Tuple{ch_type[6:]}"),
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
     "UUID": lambda _: lambda reader: reader.skip(16),
@@ -1748,6 +1747,8 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
 
     ch_type = unwrap_wrappers(ch_type)
     ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    if ch_type.startswith("Nested("):
+        ch_type = nested_as_tuples(ch_type)
     base = extract_base_type(ch_type)
 
     size = _FIXED_SIZES.get(base)
