@@ -21,8 +21,10 @@ from ._type_parsing import (
     extract_base_type,
     extract_timezone,
     holds_text,
+    nested_as_tuples,
     parse_timezone,
     simple_aggregate_element,
+    split_nested_field,
     split_tuple_elements,
     split_type_arguments,
     to_binary_type,
@@ -520,6 +522,16 @@ def _array_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], li
     return _read_array
 
 
+def _nested_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], list[dict[str, Any]]]:
+    fields = (split_nested_field(field) for field in split_type_arguments(ch_type[7:-1]))
+    readers = tuple((name, _reader_for_type(field_type, server_tz)) for name, field_type in fields)
+
+    def _read_nested(reader: _Reader) -> list[dict[str, Any]]:
+        return [{name: read(reader) for name, read in readers} for _ in range(reader.read_varuint())]
+
+    return _read_nested
+
+
 def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict[Any, Any]]:
     inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
     key_type, value_type = split_type_arguments(inner)
@@ -662,6 +674,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "DateTime": _datetime_reader,
     "DateTime64": _datetime64_reader,
     "Map": _map_reader,
+    "Nested": _nested_reader,
     "Tuple": _tuple_reader,
 }
 
@@ -1466,12 +1479,15 @@ def _batch_decoder(types: list[str], server_tz: str | None) -> _BatchDecoder | N
     return _row_decoder(types, server_tz, as_tuple=False)
 
 
-def decode_types(names: list[str], types: list[str], binary_columns: Collection[str] | str | None) -> list[str]:
+def decode_types(
+    names: list[str], types: list[str], binary_columns: Collection[str] | str | None, *, nested_as_dict: bool = False
+) -> list[str]:
     """The types the decoders are built from, with `binary_columns` rewritten to bytes.
 
     Args:
         names (list[str]): Column names from the header.
         types (list[str]): Column types from the header.
+        nested_as_dict (bool): Keep field names in Nested elements as dictionary keys.
         binary_columns (Collection[str] | str | None): Columns to decode as ``bytes``, or one
             column name.
 
@@ -1481,6 +1497,10 @@ def decode_types(names: list[str], types: list[str], binary_columns: Collection[
     Raises:
         ChArgumentError: If a name is not a result column or holds no text.
     """
+    # The rewritten schema is also the decoder cache key. Keep the original header intact.
+    if not nested_as_dict and any("Nested(" in tp for tp in types):
+        types = [nested_as_tuples(tp) for tp in types]
+
     if not binary_columns:
         return types
 
@@ -1525,6 +1545,7 @@ def parse_rowbinary_with_names_and_types(
     *,
     as_tuple: Literal[False] = ...,
     binary_columns: Collection[str] | str | None = ...,
+    nested_as_dict: bool = ...,
 ) -> tuple[list[str], list[str], Iterable[list[Any]]]: ...
 
 
@@ -1535,6 +1556,7 @@ def parse_rowbinary_with_names_and_types(
     *,
     as_tuple: Literal[True],
     binary_columns: Collection[str] | str | None = ...,
+    nested_as_dict: bool = ...,
 ) -> tuple[list[str], list[str], Iterable[tuple[Any, ...]]]: ...
 
 
@@ -1544,6 +1566,7 @@ def parse_rowbinary_with_names_and_types(
     *,
     as_tuple: bool = False,
     binary_columns: Collection[str] | str | None = None,
+    nested_as_dict: bool = False,
 ) -> tuple[list[str], list[str], Iterable[Any]]:
     """
     Parse RowBinaryWithNamesAndTypes payload and return header and row iterator.
@@ -1553,6 +1576,7 @@ def parse_rowbinary_with_names_and_types(
         server_tz (str | None): Fallback timezone name for ``DateTime``/``DateTime64`` columns
             that carry no explicit timezone (the ClickHouse server timezone).
         as_tuple (bool): Yield tuples instead of lists, avoiding a second pass over every row.
+        nested_as_dict (bool): Keep field names in Nested elements as dictionary keys.
         binary_columns (Collection[str] | str | None): Columns whose ``String``/``FixedString``
             parts are decoded as ``bytes`` rather than ``str``, or one column name.
 
@@ -1565,7 +1589,7 @@ def parse_rowbinary_with_names_and_types(
     column_count = reader.read_varuint()
     names = [reader.read_string() for _ in range(column_count)]
     types = [reader.read_string() for _ in range(column_count)]
-    decoded = decode_types(names, types, binary_columns)
+    decoded = decode_types(names, types, binary_columns, nested_as_dict=nested_as_dict)
 
     # A fixed-width row makes the body one repeating struct: one pass, and a list not a generator.
     layout = _fixed_row_layout(decoded, server_tz)
@@ -1723,6 +1747,8 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
 
     ch_type = unwrap_wrappers(ch_type)
     ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    if ch_type.startswith("Nested("):
+        ch_type = nested_as_tuples(ch_type)
     base = extract_base_type(ch_type)
 
     size = _FIXED_SIZES.get(base)
@@ -1841,6 +1867,7 @@ def parse_rowbinary_with_names_and_types_lazy(
     server_tz: str | None = None,
     *,
     binary_columns: Collection[str] | str | None = None,
+    nested_as_dict: bool = False,
 ) -> tuple[list[str], list[str], Iterable[RowBinaryLazyValues]]:
     """
     Parse RowBinaryWithNamesAndTypes payload and return rows with lazy per-cell decoding.
@@ -1849,6 +1876,7 @@ def parse_rowbinary_with_names_and_types_lazy(
         data (bytes): RowBinaryWithNamesAndTypes payload.
         server_tz (str | None): Fallback timezone name for ``DateTime``/``DateTime64`` columns
             that carry no explicit timezone (the ClickHouse server timezone).
+        nested_as_dict (bool): Keep field names in Nested elements as dictionary keys.
         binary_columns (Collection[str] | str | None): Columns whose ``String``/``FixedString``
             parts are decoded as ``bytes`` rather than ``str``, or one column name.
     """
@@ -1856,7 +1884,7 @@ def parse_rowbinary_with_names_and_types_lazy(
     column_count = reader.read_varuint()
     names = [reader.read_string() for _ in range(column_count)]
     types = [reader.read_string() for _ in range(column_count)]
-    decoded = decode_types(names, types, binary_columns)
+    decoded = decode_types(names, types, binary_columns, nested_as_dict=nested_as_dict)
     readers = [_reader_for_type(tp, server_tz) for tp in decoded]
     # Kept independent of the reader walking the rows: a cell may be read mid-iteration.
     value_reader = _BinaryReader(data)
@@ -2051,6 +2079,7 @@ class RowBinaryWithNamesAndTypesStreamParser:
         lazy: bool = False,
         server_tz: str | None = None,
         binary_columns: Collection[str] | str | None = None,
+        nested_as_dict: bool = False,
     ):
         self._chunks = chunks.__aiter__()
         self._reader = _StreamingReader()
@@ -2064,6 +2093,7 @@ class RowBinaryWithNamesAndTypesStreamParser:
         self._lazy = lazy
         self._server_tz = server_tz
         self._binary_columns = binary_columns
+        self._nested_as_dict = nested_as_dict
 
     async def _fill(self) -> bool:
         try:
@@ -2086,7 +2116,7 @@ class RowBinaryWithNamesAndTypesStreamParser:
                 types = [self._reader.read_string() for _ in range(column_count)]
                 self._names = names
                 self._types = types
-                decoded = decode_types(names, types, self._binary_columns)
+                decoded = decode_types(names, types, self._binary_columns, nested_as_dict=self._nested_as_dict)
                 self._readers = [_reader_for_type(tp, self._server_tz) for tp in decoded]
                 if self._lazy:
                     self._row_template = _lazy_row_template(decoded)

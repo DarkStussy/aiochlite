@@ -1551,3 +1551,56 @@ async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
         [(1.5, -2.0), 1.25, -3, 7],
         [(-4.0, 5.5), -2.5, 6, 9],
     ]
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+@pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
+def test_nested_fields(lazy: bool, as_dict: bool):
+    ch_type = r"Nested(`a\`b` UInt8, `код, x` Tuple(v String), tags Array(UInt8))"
+    body = b"\x01\x07\x01x\x02\x03\x04\x00"
+    payload = _payload([("items", ch_type)], body)
+    parse = parse_rowbinary_with_names_and_types_lazy if lazy else parse_rowbinary_with_names_and_types
+    _, types, rows = parse(payload, nested_as_dict=as_dict)
+    assert types == [ch_type]
+    expected = {"a`b": 7, "код, x": ("x",), "tags": [3, 4]} if as_dict else (7, ("x",), [3, 4])
+    assert [row[0] for row in rows] == [[expected], []]
+
+
+def test_nested_as_dict_rejects_an_unnamed_field():
+    payload = _payload([("items", "Nested(x UInt8, String)")], b"\x00")
+    with pytest.raises(ValueError, match="Missing Nested field name: String"):
+        parse_rowbinary_with_names_and_types(payload, nested_as_dict=True)
+
+
+def test_nested_decoder_cache_and_binary_columns():
+    ch_type = "Tuple(n Nested(data String), t Tuple(x UInt8))"
+    payload = _payload([("v", ch_type)], b"\x01\x01\xff\x07")
+    for as_dict in (False, True, False):
+        expected = [{"data": b"\xff"}] if as_dict else [(b"\xff",)]
+        for parse in (parse_rowbinary_with_names_and_types, parse_rowbinary_with_names_and_types_lazy):
+            _, types, rows = parse(payload, nested_as_dict=as_dict, binary_columns="v")
+            assert types == [ch_type]
+            assert [row[0] for row in rows] == [(expected, (7,))]
+
+
+def test_nested_uses_compiled_array_decoder_by_default():
+    types = rowbinary.decode_types(["v"], ["Nested(x UInt8, y String)"], None)
+    assert types == ["Array(Tuple(x UInt8, y String))"]
+    assert rowbinary._compiled_row_decoder(tuple(types), None, as_tuple=False) is not None
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+@pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
+async def test_nested_streamed_one_byte_at_a_time(lazy: bool, as_dict: bool):
+    columns = [("items", "Nested(x UInt8, `tag, name` Nullable(String))"), ("id", "UInt8")]
+    body = b"\x02\x01\x00\x01a\x02\x01\x07\x00\x09"
+
+    async def _chunks():
+        for byte in _payload(columns, body):
+            yield bytes([byte])
+
+    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy, nested_as_dict=as_dict)
+    rows = [row async for row in parser.rows()]
+    assert [row[1] for row in rows] == [7, 9]
+    expected = [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}] if as_dict else [(1, "a"), (2, None)]
+    assert [row[0] for row in rows] == [expected, []]
