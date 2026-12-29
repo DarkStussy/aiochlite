@@ -1,4 +1,5 @@
 import re
+import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Collection
 from contextlib import aclosing, contextmanager, suppress
 from typing import Any, Generator, Literal, Mapping, Self, Sequence, TypedDict, Unpack, cast
@@ -116,6 +117,20 @@ def _decoding() -> Generator[None, None, None]:
         ) from error
     except ValueError as error:
         raise ChProtocolError(str(error)) from error
+
+
+def _warn_deprecated(old: str, new: str):
+    """Warn that `old` is deprecated in favor of `new`.
+
+    Args:
+        old (str): Deprecated method name.
+        new (str): Replacement call to use instead.
+    """
+    warnings.warn(
+        f"{old}() is deprecated and will be removed in 2.0.0, use {new} instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 class _RequestOptions(TypedDict, total=False):
@@ -460,6 +475,38 @@ class AsyncChClient:
         async with self._http_client.stream(self._url, params=params, data=data) as (_, byte_chunks):
             async for chunk in byte_chunks:
                 yield chunk
+
+    async def fetch_parquet(self, query: str, **kwargs: Unpack[QueryOptions]) -> bytes:
+        """Execute query and fetch all results as Parquet-encoded bytes.
+
+        Deprecated:
+            Use `fetch_format(query, "Parquet")` instead.
+
+        Returns:
+            bytes: Parquet-encoded result payload.
+
+        Raises:
+            ValueError: If the query contains a FORMAT clause.
+            ChClientError: If query execution fails.
+        """
+        _warn_deprecated("fetch_parquet", 'fetch_format(query, "Parquet")')
+        return await self.fetch_format(query, "Parquet", **kwargs)
+
+    def stream_parquet(self, query: str, **kwargs: Unpack[QueryOptions]) -> AsyncIterator[bytes]:
+        """Execute query and stream Parquet-encoded bytes in chunks.
+
+        Deprecated:
+            Use `stream_format(query, "Parquet")` instead.
+
+        Returns:
+            AsyncIterator[bytes]: Iterator over Parquet-encoded payload chunks.
+
+        Raises:
+            ValueError: If the query contains a FORMAT clause.
+            ChClientError: If query execution fails.
+        """
+        _warn_deprecated("stream_parquet", 'stream_format(query, "Parquet")')
+        return self.stream_format(query, "Parquet", **kwargs)
 
     async def insert(
         self,
