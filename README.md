@@ -382,6 +382,7 @@ print(row["payload"])  # Output: b'\x00\xff\xfe\x01'
 
 - Applies at every level of nesting: `Array(String)` gives `list[bytes]`, `Map(String, String)`
   gives `dict[bytes, bytes]`.
+- For `Dynamic`, only strings and fixed strings switch to bytes. Other values keep their usual Python types.
 - `FixedString(N)` keeps its null padding, which `str` strips.
 - Available on `fetch`, `fetch_rows`, `fetchone`, `fetchval`, `stream` and `stream_rows`.
   `fetch_format` / `stream_format` return the payload undecoded, so there it raises `ChArgumentError`.
@@ -471,10 +472,10 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | **Numeric** | | |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `int` | |
 | `Int8`, `Int16`, `Int32`, `Int64` | `int` | |
-| `UInt128`, `UInt256`, `Int128`, `Int256` | `int` | |
+| `UInt128`, `UInt256`, `UInt512`, `Int128`, `Int256`, `Int512` | `int` | |
 | `BFloat16`, `Float32`, `Float64` | `float` | |
 | `Decimal(P, S)` | `Decimal` | Precision preserved |
-| `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)` | `Decimal` | Precision preserved |
+| `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`, `Decimal512(S)` | `Decimal` | Precision preserved |
 | **String** | | |
 | `String` | `str` | `bytes` via [`binary_columns`](#binary-columns) |
 | `FixedString(N)` | `str` | Null padding stripped; `bytes` via [`binary_columns`](#binary-columns) |
@@ -496,6 +497,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `Array(T)` | `list` | Elements converted recursively |
 | `Tuple(T1, T2, ...)` | `tuple` | Elements converted recursively; field names of a named tuple are dropped |
 | `Variant(T1, T2, ...)` | Value of the selected type or `None` | Each row can hold a different type |
+| `Dynamic` | Value of the type encoded with each value or `None` | Works inside containers such as `Map(String, Dynamic)` |
 | `Nested(...)` | `list[tuple]` | `list[dict[str, Any]]` with [`nested_as_dict=True`](#nested-columns) |
 | `Map(K, V)` | `dict` | Keys and values converted |
 | `Point` | `tuple[float, float]` | Coordinates in stored order |
@@ -508,9 +510,21 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `SimpleAggregateFunction(f, T)` | `T` | Transparent wrapper |
 | **Other** | | |
 | `JSON` | `Any` | `json.loads()` result |
-| `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
+| `Nothing` | `None` | A bare `NULL` has type `Nullable(Nothing)`. Inside `Dynamic`, `Nothing` represents NULL. |
 
-Not supported: `Dynamic`, `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
+Each `Dynamic` type descriptor can contain up to 64 levels, counting the outer type and the innermost
+element. For example, 63 nested arrays around a scalar use all 64 levels.
+
+For custom types inside `Dynamic`, the decoder supports the geo types listed above.
+Other custom types such as `MultiPoint` and `Geometry` can appear in typed JSON paths
+because ClickHouse sends the entire JSON value as text.
+
+If a map key contains `Dynamic`, each decoded key must be hashable and unique in Python.
+For example, `true` and `1` compare equal as dictionary keys. The client raises `ChProtocolError`
+for either a collision or an unhashable key. Use `mapKeys` and `mapValues` to retrieve such maps
+as two arrays.
+
+Not supported: `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 
 **Python to ClickHouse conversion:**
 

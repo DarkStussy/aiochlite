@@ -4,7 +4,7 @@ import json
 import math
 import struct
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, DefaultContext, localcontext
 from typing import Any, AsyncIterator, Callable
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -1644,3 +1644,219 @@ def test_variant_keeps_header_order_after_nested_rewrite(as_dict: bool):
         _, types, rows = parse(payload, nested_as_dict=as_dict)
         assert types == [ch_type]
         assert [row[0] for row in rows] == [expected]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"\x00", None),
+        (b"\x12\x03UTC" + bytes(4), datetime(1970, 1, 1, tzinfo=ZoneInfo("UTC"))),
+        (b"\x13\x03" + bytes(8), datetime(1970, 1, 1)),
+        (b"\x14\x03\x03UTC" + bytes(8), datetime(1970, 1, 1, tzinfo=ZoneInfo("UTC"))),
+        (b"\x16\x03abc", "abc"),
+        (b"\x17\x01\x03a'b\xff\xff", "a'b"),
+        (b"\x18\x01\x01x\x00\x01\x00\x01", "x"),
+        (b"\x19\x09\x02" + struct.pack("<i", -123), Decimal("-1.23")),
+        (b"\x1e\x00\x00", []),
+        (b"\x1f\x02\x01\x23\x15\x07\x01", (7, None)),
+        (b"\x20\x01\x03a,b\x26\x15\x02hi", ("hi",)),
+        (b"\x22\x06" + struct.pack("<q", -3), -3),
+        (b"\x22\x0a" + struct.pack("<q", 1), 1),  # IntervalYear
+        (b"\x27\x15\x2b\x20\x02\x01a\x01\x2a\x01b\x00", {"a": 42, "b": None}),
+        (b"\x2a\x02\x15\x01\x01\x07", 7),
+        (b"\x2c\x05Point" + struct.pack("<dd", 1, 2), (1.0, 2.0)),
+        (b"\x2e\x03sum\x00\x01\x04" + struct.pack("<Q", 3), 3),
+        (b'\x30\x01\x01\x02\x01\x01a\x01\x01\x01\x01b\x00\x07{"a":7}', {"a": 7}),
+        (b"\x34\x03" + struct.pack("<q", 123), timedelta(milliseconds=123)),
+    ],
+)
+def test_dynamic_types(consume: Consumer, body: bytes, expected: Any):
+    assert consume(_payload([("v", "Dynamic")], body + b"\x01\x09"), "UTC") == [expected, 9]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (b"\xff", "Unsupported Dynamic type index 0xff"),
+        (b"\x1e" * 65, "nesting too deep"),
+        (b"\x2b\x20" * 5000, "Dynamic value nesting too deep"),
+        (b"\x2c\x05Tuple\x01\x07", "Invalid Dynamic custom type name"),
+        (b"\x2c\x03x()", "Invalid Dynamic custom type name"),
+        (b"\x14\x03\x03U", "Unexpected end"),
+        (b"\x19\x09\x0a", "Invalid Dynamic decimal"),
+        (b"\x22\xff", "Invalid Dynamic interval"),
+        (b"\x2e\x03sum\x00\x02", "Invalid Dynamic SimpleAggregateFunction"),
+        (b"\x2e\x03sum\x01\x19", "Unsupported Dynamic aggregate parameter"),
+        (b"\x2e\x03sum\x01\x0c\x02x", "Unexpected end"),
+        (b"\x2e\x03sum\x01" + b"\x0d\x01" * 64, "nesting too deep"),
+        (b"\x13\x0a", "Invalid Dynamic time scale"),
+        (b"\x14\xff", "Invalid Dynamic time scale"),
+        (b"\x34\x0a", "Invalid Dynamic time scale"),
+        (b"\x30\x02", "Unsupported Dynamic JSON version"),
+    ],
+)
+def test_invalid_dynamic(consume: Consumer, body: bytes, error: str):
+    with pytest.raises(ValueError, match=error):
+        consume(_payload([("v", "Dynamic")], body), None)
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+async def test_dynamic_streamed_one_byte_at_a_time(lazy: bool):
+    columns = [("v", "Map(String, Dynamic(max_types=2))"), ("tail", "UInt8")]
+    body = b"\x02\x01a\x00\x01b\x1e\x15\x01\x02hi\x07\x01\x01c\x02\x01\x01\x08"
+    parser = RowBinaryWithNamesAndTypesStreamParser(_one_byte_chunks(_payload(columns, body)), lazy=lazy)
+    rows = [row async for row in parser.rows()]
+    assert [row[1] for row in rows] == [7, 8]
+    assert [row[0] for row in rows] == [{"a": None, "b": ["hi"]}, {"c": 257}]
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_dynamic_nested_settings(as_dict: bool):
+    payload = _payload([("v", "Dynamic")], b"\x2f\x01\x01s\x15\x01\x01\xff")
+    for parse in (parse_rowbinary_with_names_and_types, parse_rowbinary_with_names_and_types_lazy):
+        _, types, rows = parse(payload, nested_as_dict=as_dict, binary_columns="v")
+        assert types == ["Dynamic"]
+        assert [row[0] for row in rows] == [[{"s": b"\xff"}] if as_dict else [(b"\xff",)]]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("key_type", "body", "error"),
+    [
+        ("Dynamic", b"\x02\x2d\x01\x05\x01\x01\x06", "collide"),
+        ("Tuple(Dynamic)", b"\x02\x2d\x01\x05\x01\x01\x06", "collide"),
+        ("Dynamic", b"\x01\x1e\x01\x02\x01\x02\x07", "Unhashable"),
+    ],
+)
+def test_dynamic_map_key_errors(consume: Consumer, key_type: str, body: bytes, error: str):
+    with pytest.raises(ChProtocolError, match=error):
+        consume(_payload([("v", f"Map({key_type}, UInt8)")], body), None)
+
+
+@_PARSERS
+def test_dynamic_map_keys(consume: Consumer):
+    body = b"\x02\x15\x01x\x05\x01\x01\x06"
+    assert consume(_payload([("v", "Map(Dynamic, UInt8)")], body), None) == [{"x": 5, 1: 6}]
+    # An enum label must not change the usual last-value-wins behavior for repeated keys.
+    columns = [("v", "Map(Enum8('Dynamic' = 1), UInt8)")]
+    assert consume(_payload(columns, b"\x02\x01\x05\x01\x06"), None) == [{"Dynamic": 6}]
+
+
+@_PARSERS
+def test_dynamic_aggregate_parameters(consume: Consumer):
+    # groupArrayArray(2) has one UInt64 parameter followed by one Array(UInt8) argument.
+    descriptor = b"\x2e" + _encode_string("groupArrayArray") + b"\x01\x01\x02\x01\x1e\x01"
+    assert consume(_payload([("v", "Dynamic")], descriptor + b"\x02\x01\x02\x01\x07"), None) == [[1, 2], 7]
+
+
+@_PARSERS
+def test_dynamic_aggregate_parameter_boundaries(consume: Consumer):
+    params = [
+        b"\x02\x80\x01",  # signed varint
+        b"\x16\x02" + bytes(64),  # Decimal512
+        b"\x0f\x01\x0c\x01x\x13\x01",  # map from string to bool
+        b"\x14\x01\x01x\x0e\x02\x00\x07" + bytes(8),  # object containing a tuple
+        b"\x15\x01f\x02ab",  # aggregate state
+    ]
+    descriptor = b"\x2e\x01f" + _encode_varuint(len(params)) + b"".join(params) + b"\x01\x01"
+    assert consume(_payload([("v", "Dynamic")], descriptor + b"\x07\x00"), None) == [7, None]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("ch_type", "descriptor", "raw", "expected"),
+    [
+        ("UInt512", b"\x38", 2**512 - 1, 2**512 - 1),
+        ("Int512", b"\x39", -(2**511), -(2**511)),
+        ("Decimal512(2)", b"\x3a\x99\x02", -(10**140 + 31), Decimal("-1" + "0" * 138 + ".31")),
+    ],
+)
+def test_wide_dynamic_and_static(consume: Consumer, ch_type: str, descriptor: bytes, raw: int, expected: Any):
+    value = raw.to_bytes(64, "little", signed=raw < 0)
+    assert consume(_payload([("v", ch_type)], value * 2), None) == [expected, expected]
+    assert consume(_payload([("v", "Dynamic")], descriptor + value + b"\x00"), None) == [expected, None]
+
+
+@_PARSERS
+def test_dynamic_json_with_wide_typed_path(consume: Consumer):
+    body = b'\x30\x00\x80\x08\x20\x01\x01x\x38\x00\x00\x08{"x":42}\x01\x07'
+    assert consume(_payload([("v", "Dynamic")], body), None) == [{"x": 42}, 7]
+
+
+@_PARSERS
+def test_dynamic_depth_boundary(consume: Consumer):
+    body = b"\x1e" * 63 + b"\x01\x00"
+    assert consume(_payload([("v", "Dynamic")], body), None) == [[]]
+
+
+def test_unsupported_decimal_precision():
+    with pytest.raises(ValueError, match="Unsupported Decimal precision: 154"):
+        parse_rowbinary_with_names_and_types(_payload([("v", "Decimal(154, 0)")], bytes(64)))
+
+
+@_PARSERS
+def test_decimal_context_does_not_affect_cached_values(consume: Consumer):
+    value = struct.pack("<i", 1234567)
+    for ch_type, body in (("Dynamic", b"\x19\x09\x02" + value), ("Decimal32(2)", value)):
+        payload = _payload([("v", ch_type)], body)
+        for precision in (3, 28):
+            with localcontext(prec=precision):
+                assert consume(payload, "UTC") == [Decimal("12345.67")]
+
+
+@_PARSERS
+def test_dynamic_holding_map_with_array_key(consume: Consumer):
+    body = b"\x27\x1e\x01\x01\x01\x01\x01\x02"
+    with pytest.raises(ChProtocolError, match="Unhashable map key"):
+        consume(_payload([("v", "Dynamic")], body), None)
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("size", "precision", "tag"), [(4, 3, 0x19), (8, 18, 0x1A), (16, 38, 0x1B), (32, 76, 0x1C), (64, 153, 0x3A)]
+)
+def test_decimal_full_storage_range(consume: Consumer, size: int, precision: int, tag: int):
+    limit = 1 << (size * 8 - 1)
+    values = [-limit, 0, limit - 1]
+    expected = [Decimal(f"{raw}e-2").as_tuple() for raw in values]
+    for ch_type, prefix in ((f"Decimal({precision}, 2)", b""), ("Dynamic", bytes([tag, precision, 2]))):
+        body = b"".join(prefix + raw.to_bytes(size, "little", signed=True) for raw in values)
+        with localcontext(prec=3):
+            decoded = consume(_payload([("v", ch_type)], body), None)
+        assert [value.as_tuple() for value in decoded] == expected
+
+
+@_PARSERS
+def test_decimal_ignores_modified_default_context(consume: Consumer, monkeypatch: pytest.MonkeyPatch):
+    raw = struct.pack("<i", 1234567)
+    payloads = [_payload([("v", "Decimal32(2)")], raw), _payload([("v", "Dynamic")], b"\x19\x09\x02" + raw)]
+    rowbinary._reader_for_type.cache_clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(DefaultContext, "Emax", 2)
+        patch.setattr(DefaultContext, "Emin", -2)
+        patch.setattr(DefaultContext, "clamp", 1)
+        for payload in payloads:
+            assert consume(payload, "UTC") == [Decimal("12345.67")]
+    for payload in payloads:
+        assert consume(payload, "UTC") == [Decimal("12345.67")]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("descriptor", "value"),
+    [
+        (b"\x17\x02\x02ok\x01\x01\xff\x02", "ok"),
+        (b"\x18\x02\x02ok\x01\x00\x01\xff\x02\x00", "ok"),
+        (b"\x2c" + _encode_string("MultiPoint"), []),
+        (b"\x2c" + _encode_string("Geometry"), None),
+        (b"\x1e\x2c" + _encode_string("MultiPoint"), [[]]),
+        (b"\x27\x15\x2c" + _encode_string("MultiPoint"), {}),
+        (b"\x1f\x02\x2c" + _encode_string("MultiPoint") + b"\x01", [[], 0]),
+    ],
+)
+def test_dynamic_json_path_metadata(consume: Consumer, descriptor: bytes, value: Any):
+    header = b"\x30\x00\x80\x08\x20\x01\x01x" + descriptor + b"\x00\x00"
+    body = header + _encode_string(json.dumps({"x": value})) + b"\x01\x07"
+    assert consume(_payload([("v", "Dynamic")], body), None) == [{"x": value}, 7]

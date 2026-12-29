@@ -15,6 +15,28 @@ _DATETIME_TZ_RE: Final[re.Pattern[str]] = re.compile(
 SIMPLE_AGGREGATE_PREFIX: Final[str] = "SimpleAggregateFunction("
 
 
+# Geo names appear in the header, but their values use the ordinary tuple and array encodings.
+GEO_TYPES: Final = {
+    "Point": "Tuple(Float64, Float64)",
+    "Ring": "Array(Point)",
+    "LineString": "Array(Point)",
+    "Polygon": "Array(Ring)",
+    "MultiLineString": "Array(LineString)",
+    "MultiPolygon": "Array(Polygon)",
+}
+
+
+# Storage width in bytes and the largest precision that fits in that width.
+DECIMAL_PRECISIONS: Final = {4: 9, 8: 18, 16: 38, 32: 76, 64: 153}
+
+
+def decimal_size(precision: int) -> int:
+    for size, limit in DECIMAL_PRECISIONS.items():
+        if 0 < precision <= limit:
+            return size
+    raise ValueError(f"Unsupported Decimal precision: {precision}")
+
+
 def simple_aggregate_element(ch_type: str) -> str:
     """The `T` of `SimpleAggregateFunction(func, T)`: what the wire carries."""
     arguments = split_type_arguments(ch_type[len(SIMPLE_AGGREGATE_PREFIX) : -1])
@@ -151,6 +173,19 @@ def split_tuple_elements(type_list: str) -> list[str]:
 BINARY_TYPE: Final[str] = "Binary"
 FIXED_BINARY_TYPE: Final[str] = "FixedBinary"
 
+
+# The schema cache key must carry both options until each Dynamic value reveals its type.
+def _dynamic_name(*, binary: bool, tuples: bool) -> str:
+    return ("Binary" if binary else "") + ("Tuple" if tuples else "") + "Dynamic"
+
+
+DYNAMIC_OPTIONS: Final = {
+    _dynamic_name(binary=binary, tuples=tuples): (binary, tuples)
+    for binary in (False, True)
+    for tuples in (False, True)
+}
+
+
 _TYPE_WRAPPERS: Final[tuple[str, ...]] = ("Nullable(", "LowCardinality(", "Array(")
 # `SimpleAggregateFunction` belongs here: its aggregate name matches no rule below, so rewriting
 # the argument list leaves the name alone.
@@ -182,6 +217,9 @@ def _rewrite_container(unwrapped: str, rewrite: Callable[[str], str]) -> str:
 def to_binary_type(ch_type: str) -> str:
     """Rewrite every nested ``String``/``FixedString`` to its binary pseudo-type."""
     unwrapped = ch_type.strip()
+    options = DYNAMIC_OPTIONS.get(unwrapped.partition("(")[0])
+    if options:
+        return _dynamic_name(binary=True, tuples=options[1])
     if unwrapped == "String":
         return BINARY_TYPE
 
@@ -191,17 +229,35 @@ def to_binary_type(ch_type: str) -> str:
     return _rewrite_container(unwrapped, to_binary_type)
 
 
+def may_hold_nested(ch_type: str) -> bool:
+    return "Nested(" in ch_type or "Dynamic" in ch_type
+
+
 @lru_cache(maxsize=256)
 def nested_as_tuples(ch_type: str) -> str:
     """Use the Array(Tuple(...)) decoder for Nested, including inside other containers."""
-    if "Nested(" not in ch_type:
+    if not may_hold_nested(ch_type):
         return ch_type
+    options = DYNAMIC_OPTIONS.get(ch_type.partition("(")[0])
+    if options:
+        return _dynamic_name(binary=options[0], tuples=True)
 
     rewritten = _rewrite_container(ch_type, nested_as_tuples)
     if rewritten.startswith("Nested("):
         return f"Array(Tuple{rewritten[6:]})"
 
     return rewritten
+
+
+def holds_dynamic(ch_type: str) -> bool:
+    """Check map key types without treating field names or enum labels as types."""
+    if "Dynamic" not in ch_type:
+        return False
+    if ch_type.partition("(")[0] in DYNAMIC_OPTIONS:
+        return True
+    if not ch_type.startswith(_TYPE_WRAPPERS + _TYPE_CONTAINERS):
+        return False
+    return any(holds_dynamic(tp) for tp in split_tuple_elements(ch_type[ch_type.index("(") + 1 : -1]))
 
 
 def holds_text(ch_type: str) -> bool:

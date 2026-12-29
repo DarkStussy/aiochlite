@@ -11,8 +11,12 @@
 - Decode `Nested` columns with `flatten_nested=0` as lists of tuples by default. Set
   `nested_as_dict=True` on `AsyncChClient` to get dictionaries keyed by field name.
 - Decode `Variant` values using the selected type and return `None` for NULL.
+- Decode `Dynamic` values, including NULL and mixed types inside arrays and maps.
+  Dynamic map keys that collide in Python or cannot be hashed raise `ChProtocolError`.
+- Decode `UInt512`, `Int512` and `Decimal512` values.
 
 ### Fixed
+- Preserve all digits of decimals when their precision exceeds the Python decimal context.
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
   the parameter name and guidance on using SQL literals or `insert()`. Previously, `yarl` raised
   a generic `ValueError` for plain `float` values, while aiochlite converted instances of `float`

@@ -5,7 +5,7 @@ import struct
 from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from functools import lru_cache
 from types import CodeType
 from typing import Any, Callable, Generator, Iterable, Literal, Protocol, overload
@@ -14,13 +14,20 @@ from zoneinfo import ZoneInfo
 
 from aiochlite.exceptions import ChArgumentError, ChProtocolError
 
+from ._binary_types import read_binary_type
 from ._type_parsing import (
     BINARY_TYPE,
+    DECIMAL_PRECISIONS,
+    DYNAMIC_OPTIONS,
     FIXED_BINARY_TYPE,
+    GEO_TYPES,
     SIMPLE_AGGREGATE_PREFIX,
+    decimal_size,
     extract_base_type,
     extract_timezone,
+    holds_dynamic,
     holds_text,
+    may_hold_nested,
     nested_as_tuples,
     parse_timezone,
     simple_aggregate_element,
@@ -188,40 +195,15 @@ class _BinaryReader:
         self._pos = end
 
 
+_DECIMAL_ALIASES = {f"Decimal{size * 8}": precision for size, precision in DECIMAL_PRECISIONS.items()}
+
+
 def _decimal_meta(ch_type: str) -> tuple[int, int]:
-    inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
-    parts = [p.strip() for p in inner.split(",")]
-
-    if ch_type.startswith("Decimal32"):
-        precision = 9
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal64"):
-        precision = 18
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal128"):
-        precision = 38
-        scale = int(parts[0])
-    elif ch_type.startswith("Decimal256"):
-        precision = 76
-        scale = int(parts[0])
-    else:
-        precision = int(parts[0])
-        scale = int(parts[1])
-
-    return precision, scale
-
-
-def _decimal_size(precision: int) -> int:
-    if precision <= 9:
-        return 4
-    if precision <= 18:
-        return 8
-    if precision <= 38:
-        return 16
-    if precision <= 76:
-        return 32
-
-    raise ValueError(f"Unsupported Decimal precision: {precision}")
+    name, _, args = ch_type.partition("(")
+    if name in _DECIMAL_ALIASES:
+        return _DECIMAL_ALIASES[name], int(args[:-1])
+    precision, scale = args[:-1].split(",")
+    return int(precision), int(scale)
 
 
 _EPOCH_DATE = date(1970, 1, 1)
@@ -382,17 +364,22 @@ def _datetime64_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader
 
 def _decimal_converter(ch_type: str) -> Callable[[int], Decimal]:
     """Raw signed integer -> scaled Decimal."""
-    _, scale = _decimal_meta(ch_type)
+    precision, scale = _decimal_meta(ch_type)
+    # ClickHouse can return the full signed storage range, even beyond the declared precision.
+    # A private context keeps cached values independent of the caller's decimal settings.
+    digits = DECIMAL_PRECISIONS[decimal_size(precision)] + 1
+    scaleb = Context(prec=digits, Emin=MIN_EMIN, Emax=MAX_EMAX, clamp=0).scaleb
+    exponent = Decimal(-scale)
 
     def _convert(raw: int) -> Decimal:
-        return Decimal(raw).scaleb(-scale)
+        return scaleb(raw, exponent)
 
     return _convert
 
 
 def _decimal_reader(ch_type: str) -> Callable[[_Reader], Decimal]:
     precision, _ = _decimal_meta(ch_type)
-    size = _decimal_size(precision)
+    size = decimal_size(precision)
     # Reached through `_reader_for_type`, so this converter outlives the query that built it.
     _dec = lru_cache(maxsize=_VALUE_CACHE_SIZE)(_decimal_converter(ch_type))
 
@@ -422,7 +409,7 @@ def _fixedstring_reader(ch_type: str) -> Callable[[_Reader], str]:
 
 
 def _wide_int_reader(size: int, *, signed: bool) -> Callable[[_Reader], int]:
-    """Int128/Int256 and their unsigned forms, which `struct` has no code for."""
+    """Wide integers, which `struct` has no code for."""
 
     def _read_wide_int(reader: _Reader) -> int:
         return int.from_bytes(reader._read(size), "little", signed=signed)
@@ -552,11 +539,34 @@ def _variant_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], 
     return _variant_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
 
 
+def _dynamic_handler(ch_type: str, resolve: Callable[[str], Callable[[_Reader], Any]]) -> Callable[[_Reader], Any]:
+    binary, tuples = DYNAMIC_OPTIONS[extract_base_type(ch_type)]
+
+    def _read_dynamic(reader: _Reader) -> Any:
+        value_type = read_binary_type(reader)
+        if tuples:
+            value_type = nested_as_tuples(value_type)
+        if binary:
+            value_type = to_binary_type(value_type)
+        try:
+            return resolve(value_type)(reader)
+        except RecursionError as error:
+            # Nested Dynamic values each start a new descriptor with its own depth counter.
+            raise ValueError("Dynamic value nesting too deep") from error
+
+    return _read_dynamic
+
+
+def _dynamic_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], Any]:
+    return _dynamic_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
+
+
 def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict[Any, Any]]:
     inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
     key_type, value_type = split_type_arguments(inner)
     key_reader = _reader_for_type(key_type, server_tz)
     value_reader = _reader_for_type(value_type, server_tz)
+    dynamic_keys = holds_dynamic(key_type)
 
     def _read_map(reader: _Reader) -> dict[Any, Any]:
         count = reader.read_varuint()
@@ -564,7 +574,12 @@ def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict
         for _ in range(count):
             key = key_reader(reader)
             value = value_reader(reader)
-            out[key] = value
+            try:
+                if dynamic_keys and key in out:
+                    raise ChProtocolError("Dynamic map keys collide in a Python dict")
+                out[key] = value
+            except TypeError as error:
+                raise ChProtocolError("Unhashable map key") from error
         return out
 
     return _read_map
@@ -662,6 +677,7 @@ _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     **dict.fromkeys(("Int64", *_INTERVAL_TYPES), lambda r: r.read_int64()),
     "Int128": _wide_int_reader(16, signed=True),
     "Int256": _wide_int_reader(32, signed=True),
+    "Int512": _wide_int_reader(64, signed=True),
     "JSON": _json_reader,
     # `SELECT NULL` types as Nullable(Nothing): the null flag is the whole value.
     "Nothing": lambda _r: None,
@@ -672,6 +688,7 @@ _PRIMITIVE_READERS: dict[str, Callable[[_Reader], Any]] = {
     "UInt64": lambda r: r.read_uint64(),
     "UInt128": _wide_int_reader(16, signed=False),
     "UInt256": _wide_int_reader(32, signed=False),
+    "UInt512": _wide_int_reader(64, signed=False),
 }
 
 _COMPLEX_READERS: dict[str, Callable[[str], Callable[[_Reader], Any]]] = {
@@ -697,17 +714,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "Nested": _nested_reader,
     "Tuple": _tuple_reader,
     "Variant": _variant_reader,
-}
-
-
-# Geo names appear in the header, but their values use the ordinary tuple and array encodings.
-_GEO_TYPES = {
-    "Point": "Tuple(Float64, Float64)",
-    "Ring": "Array(Point)",
-    "LineString": "Array(Point)",
-    "Polygon": "Array(Ring)",
-    "MultiLineString": "Array(LineString)",
-    "MultiPolygon": "Array(Polygon)",
+    **dict.fromkeys(DYNAMIC_OPTIONS, _dynamic_reader),
 }
 
 
@@ -738,7 +745,7 @@ def _reader_for_type(ch_type: str, server_tz: str | None = None) -> Callable[[_R
         return _read_nullable
 
     ch_type = unwrap_wrappers(ch_type)
-    ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    ch_type = GEO_TYPES.get(ch_type, ch_type)
     base = extract_base_type(ch_type)
 
     primitive = _PRIMITIVE_READERS.get(base)
@@ -773,9 +780,9 @@ _STRUCT_CODES: dict[str, str] = {
     "UInt64": "Q",
 }
 
-# 16- and 32-byte decimals have no integer code, so they travel as raw bytes and are widened
+# 16-, 32- and 64-byte decimals have no integer code, so they travel as raw bytes and are widened
 # by their converter.
-_DECIMAL_STRUCT_CODES: dict[int, str] = {4: "i", 8: "q", 16: "16s", 32: "32s"}
+_DECIMAL_STRUCT_CODES: dict[int, str] = {4: "i", 8: "q", 16: "16s", 32: "32s", 64: "64s"}
 
 
 def _days_to_date(days: int) -> date:
@@ -810,8 +817,10 @@ _FIXED_CONVERTERS: dict[str, Callable[[str, str | None], tuple[str, Callable[[An
     # Raw bytes for the same reason the wide decimals are.
     "Int128": lambda _ch_type, _tz: ("16s", _signed_int_from_bytes),
     "Int256": lambda _ch_type, _tz: ("32s", _signed_int_from_bytes),
+    "Int512": lambda _ch_type, _tz: ("64s", _signed_int_from_bytes),
     "UInt128": lambda _ch_type, _tz: ("16s", _unsigned_int_from_bytes),
     "UInt256": lambda _ch_type, _tz: ("32s", _unsigned_int_from_bytes),
+    "UInt512": lambda _ch_type, _tz: ("64s", _unsigned_int_from_bytes),
     "FixedBinary": lambda ch_type, _tz: (f"{_fixedstring_size(ch_type)}s", None),
     "FixedString": lambda ch_type, _tz: (f"{_fixedstring_size(ch_type)}s", _fixedstring_from_bytes),
     "IPv4": lambda _ch_type, _tz: ("I", ipaddress.IPv4Address),
@@ -851,7 +860,7 @@ def _fixed_field(ch_type: str, server_tz: str | None) -> tuple[str, Callable[[An
 
     if base.startswith("Decimal"):
         precision, _ = _decimal_meta(unwrapped)
-        size = _decimal_size(precision)
+        size = decimal_size(precision)
         decimal_code = _DECIMAL_STRUCT_CODES.get(size)
         if decimal_code is None:
             return None
@@ -1113,7 +1122,7 @@ def _codegen_kind(ch_type: str, server_tz: str | None, depth: int = 0) -> tuple[
     or `("reader", None)` for a column read through its own closure.
     """
     unwrapped = _strip_transparent(ch_type)
-    unwrapped = _GEO_TYPES.get(unwrapped, unwrapped)
+    unwrapped = GEO_TYPES.get(unwrapped, unwrapped)
 
     for prefix, build in _CODEGEN_CONTAINERS.items():
         if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
@@ -1519,7 +1528,7 @@ def decode_types(
         ChArgumentError: If a name is not a result column or holds no text.
     """
     # The rewritten schema is also the decoder cache key. Keep the original header intact.
-    if not nested_as_dict and any("Nested(" in tp for tp in types):
+    if not nested_as_dict and any(map(may_hold_nested, types)):
         types = [nested_as_tuples(tp) for tp in types]
 
     if not binary_columns:
@@ -1669,7 +1678,9 @@ _FIXED_SIZES: dict[str, int] = {
     "UInt128": 16,
     "Int128": 16,
     "UInt256": 32,
+    "UInt512": 64,
     "Int256": 32,
+    "Int512": 64,
     "BFloat16": 2,
     "Float32": 4,
     "Float64": 8,
@@ -1741,6 +1752,11 @@ def _variant_skipper(ch_type: str) -> Callable[[_Reader], None]:
     return _variant_handler(ch_type, _skipper_for_type)
 
 
+def _dynamic_skipper(_: str) -> Callable[[_Reader], None]:
+    # Neither client option changes the wire layout.
+    return _dynamic_handler("Dynamic", _skipper_for_type)
+
+
 _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Array": lambda ch_type: _array_skipper(ch_type[6:-1]),
     "Binary": lambda _: lambda reader: reader.skip(reader.read_varuint()),
@@ -1751,6 +1767,7 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
     "Variant": _variant_skipper,
+    **dict.fromkeys(DYNAMIC_OPTIONS, _dynamic_skipper),
     "UUID": lambda _: lambda reader: reader.skip(16),
 }
 
@@ -1772,7 +1789,7 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
         return _skip_nullable
 
     ch_type = unwrap_wrappers(ch_type)
-    ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    ch_type = GEO_TYPES.get(ch_type, ch_type)
     if ch_type.startswith("Nested("):
         ch_type = nested_as_tuples(ch_type)
     base = extract_base_type(ch_type)
@@ -1787,8 +1804,8 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
 
     if base.startswith("Decimal"):
         precision, _scale = _decimal_meta(ch_type)
-        decimal_size = _decimal_size(precision)
-        return lambda reader: reader.skip(decimal_size)
+        width = decimal_size(precision)
+        return lambda reader: reader.skip(width)
 
     handler = _COMPLEX_SKIPPERS.get(base)
     if handler is not None:
@@ -1820,7 +1837,7 @@ def _fixed_width(ch_type: str) -> int | None:
         return _fixedstring_size(unwrapped)
     if base.startswith("Decimal"):
         precision, _ = _decimal_meta(unwrapped)
-        return _decimal_size(precision)
+        return decimal_size(precision)
 
     return None
 
