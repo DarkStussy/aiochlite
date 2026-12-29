@@ -1682,6 +1682,7 @@ def test_dynamic_types(consume: Consumer, body: bytes, expected: Any):
         (b"\xff", "Unsupported Dynamic type index 0xff"),
         (b"\x1e" * 65, "nesting too deep"),
         (b"\x2b\x20" * 5000, "Dynamic value nesting too deep"),
+        (b"\x2c\x05Tuple\x01\x07", "Invalid Dynamic custom type name"),
         (b"\x2c\x03x()", "Invalid Dynamic custom type name"),
         (b"\x14\x03\x03U", "Unexpected end"),
         (b"\x19\x09\x0a", "Invalid Dynamic decimal"),

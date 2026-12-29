@@ -20,6 +20,7 @@ from ._type_parsing import (
     DECIMAL_PRECISIONS,
     DYNAMIC_OPTIONS,
     FIXED_BINARY_TYPE,
+    GEO_TYPES,
     SIMPLE_AGGREGATE_PREFIX,
     decimal_size,
     extract_base_type,
@@ -712,17 +713,6 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
 }
 
 
-# Geo names appear in the header, but their values use the ordinary tuple and array encodings.
-_GEO_TYPES = {
-    "Point": "Tuple(Float64, Float64)",
-    "Ring": "Array(Point)",
-    "LineString": "Array(Point)",
-    "Polygon": "Array(Ring)",
-    "MultiLineString": "Array(LineString)",
-    "MultiPolygon": "Array(Polygon)",
-}
-
-
 def _strip_transparent_once(ch_type: str) -> str | None:
     """The inner type of a wrapper RowBinary leaves no trace of, or None if there is no wrapper."""
     if ch_type.startswith("LowCardinality("):
@@ -750,7 +740,7 @@ def _reader_for_type(ch_type: str, server_tz: str | None = None) -> Callable[[_R
         return _read_nullable
 
     ch_type = unwrap_wrappers(ch_type)
-    ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    ch_type = GEO_TYPES.get(ch_type, ch_type)
     base = extract_base_type(ch_type)
 
     primitive = _PRIMITIVE_READERS.get(base)
@@ -1127,7 +1117,7 @@ def _codegen_kind(ch_type: str, server_tz: str | None, depth: int = 0) -> tuple[
     or `("reader", None)` for a column read through its own closure.
     """
     unwrapped = _strip_transparent(ch_type)
-    unwrapped = _GEO_TYPES.get(unwrapped, unwrapped)
+    unwrapped = GEO_TYPES.get(unwrapped, unwrapped)
 
     for prefix, build in _CODEGEN_CONTAINERS.items():
         if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
@@ -1794,7 +1784,7 @@ def _skipper_for_type(ch_type: str) -> Callable[[_Reader], None]:
         return _skip_nullable
 
     ch_type = unwrap_wrappers(ch_type)
-    ch_type = _GEO_TYPES.get(ch_type, ch_type)
+    ch_type = GEO_TYPES.get(ch_type, ch_type)
     if ch_type.startswith("Nested("):
         ch_type = nested_as_tuples(ch_type)
     base = extract_base_type(ch_type)

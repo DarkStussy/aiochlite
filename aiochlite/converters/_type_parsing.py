@@ -15,6 +15,17 @@ _DATETIME_TZ_RE: Final[re.Pattern[str]] = re.compile(
 SIMPLE_AGGREGATE_PREFIX: Final[str] = "SimpleAggregateFunction("
 
 
+# Geo names appear in the header, but their values use the ordinary tuple and array encodings.
+GEO_TYPES: Final = {
+    "Point": "Tuple(Float64, Float64)",
+    "Ring": "Array(Point)",
+    "LineString": "Array(Point)",
+    "Polygon": "Array(Ring)",
+    "MultiLineString": "Array(LineString)",
+    "MultiPolygon": "Array(Polygon)",
+}
+
+
 # Storage width in bytes and the largest precision that fits in that width.
 DECIMAL_PRECISIONS: Final = {4: 9, 8: 18, 16: 38, 32: 76, 64: 153}
 

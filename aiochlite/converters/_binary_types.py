@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ._type_parsing import decimal_size
+from ._type_parsing import GEO_TYPES, decimal_size
 
 if TYPE_CHECKING:
     from .rowbinary import _Reader
@@ -175,7 +175,7 @@ def read_binary_type(reader: _Reader, depth: int = 0) -> str:  # noqa: C901, PLR
         return "Dynamic"
     if index == 0x2C:
         name = reader.read_string()
-        if not name.isidentifier():
+        if name not in GEO_TYPES:
             raise ValueError("Invalid Dynamic custom type name")
         return name
     if index == 0x2E:
