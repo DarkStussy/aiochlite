@@ -1564,6 +1564,12 @@ def test_nested_fields(consume: Consumer):
     assert [row[0] for row in rows] == [[{"a`b": 7, "код, x": ("x",), "tags": [3, 4]}], []]
 
 
+def test_nested_as_dict_rejects_an_unnamed_field():
+    payload = _payload([("items", "Nested(x UInt8, String)")], b"\x00")
+    with pytest.raises(ValueError, match="Missing Nested field name: String"):
+        parse_rowbinary_with_names_and_types(payload, nested_as_dict=True)
+
+
 def test_nested_decoder_cache_and_binary_columns():
     ch_type = "Tuple(n Nested(data String), t Tuple(x UInt8))"
     payload = _payload([("v", ch_type)], b"\x01\x01\xff\x07")
