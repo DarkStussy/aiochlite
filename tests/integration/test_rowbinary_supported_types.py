@@ -277,3 +277,23 @@ async def test_rowbinary_variant(ch_client: AsyncChClient):
     rows = await ch_client.fetch(query)
     assert [row["tail"] for row in rows] == [7, 7, 7]
     assert [row["v"] for row in rows] == [42, "hi", None]
+
+
+@pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
+async def test_rowbinary_dynamic(ch_client: AsyncChClient):
+    query = """
+        SELECT arrayJoin([
+            CAST(42 AS Dynamic),
+            CAST('hi' AS Dynamic),
+            CAST(NULL AS Dynamic),
+            CAST([1, 2] AS Dynamic),
+            CAST(toDecimal32(3, 2) AS Dynamic),
+            CAST(CAST('{"a":1,"c":{"x":2}}' AS JSON(a UInt32)) AS Dynamic)
+        ]) AS v, map('key', v) AS m, toUInt8(7) AS tail
+    """
+    expected = [42, "hi", None, [1, 2], Decimal("3.00"), {"a": 1, "c": {"x": 2}}]
+    rows = await ch_client.fetch(query)
+    assert [row["tail"] for row in rows] == [7] * len(expected)
+    assert [row["m"] for row in rows] == [{"key": v} for v in expected]
+    assert [row["v"] for row in rows] == expected
+    assert [row async for row in ch_client.stream_rows(query)] == [(v, {"key": v}, 7) for v in expected]

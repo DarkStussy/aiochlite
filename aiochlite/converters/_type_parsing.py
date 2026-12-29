@@ -182,6 +182,8 @@ def _rewrite_container(unwrapped: str, rewrite: Callable[[str], str]) -> str:
 def to_binary_type(ch_type: str) -> str:
     """Rewrite every nested ``String``/``FixedString`` to its binary pseudo-type."""
     unwrapped = ch_type.strip()
+    if unwrapped in ("Dynamic", "TupleDynamic") or unwrapped.startswith("Dynamic("):
+        return "Binary" + unwrapped
     if unwrapped == "String":
         return BINARY_TYPE
 
@@ -194,7 +196,9 @@ def to_binary_type(ch_type: str) -> str:
 @lru_cache(maxsize=256)
 def nested_as_tuples(ch_type: str) -> str:
     """Use the Array(Tuple(...)) decoder for Nested, including inside other containers."""
-    if "Nested(" not in ch_type:
+    if ch_type == "Dynamic" or ch_type.startswith("Dynamic("):
+        return "TupleDynamic"
+    if "Nested(" not in ch_type and "Dynamic" not in ch_type:
         return ch_type
 
     rewritten = _rewrite_container(ch_type, nested_as_tuples)

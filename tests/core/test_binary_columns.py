@@ -167,6 +167,8 @@ def test_a_fixedstring_column_keeps_every_byte_it_holds(consume: Consumer):
             {_BINARY: b"\xfe"},
         ),
         ("Variant(Date, String)", b"\x01" + _encode_bytes(_BINARY), _BINARY),
+        ("Dynamic", b"\x15" + _encode_bytes(_BINARY), _BINARY),
+        ("Dynamic(max_types=2)", b"\x1e\x16\x02\x01\xff\x00", [b"\xff\x00"]),
         ("Nested(data String)", b"\x01" + _encode_bytes(_BINARY), [(_BINARY,)]),
         ("Tuple(String, UInt8)", _encode_bytes(_BINARY) + b"\x07", (_BINARY, 7)),
     ],

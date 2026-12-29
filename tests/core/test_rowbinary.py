@@ -1644,3 +1644,70 @@ def test_variant_keeps_header_order_after_nested_rewrite(as_dict: bool):
         _, types, rows = parse(payload, nested_as_dict=as_dict)
         assert types == [ch_type]
         assert [row[0] for row in rows] == [expected]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"\x00", None),
+        (b"\x12\x03UTC" + bytes(4), datetime(1970, 1, 1, tzinfo=ZoneInfo("UTC"))),
+        (b"\x13\x03" + bytes(8), datetime(1970, 1, 1)),
+        (b"\x14\x03\x03UTC" + bytes(8), datetime(1970, 1, 1, tzinfo=ZoneInfo("UTC"))),
+        (b"\x16\x03abc", "abc"),
+        (b"\x17\x01\x03a'b\xff\xff", "a'b"),
+        (b"\x18\x01\x01x\x00\x01\x00\x01", "x"),
+        (b"\x19\x09\x02" + struct.pack("<i", -123), Decimal("-1.23")),
+        (b"\x1e\x00\x00", []),
+        (b"\x1f\x02\x01\x23\x15\x07\x01", (7, None)),
+        (b"\x20\x01\x03a,b\x26\x15\x02hi", ("hi",)),
+        (b"\x22\x06" + struct.pack("<q", -3), -3),
+        (b"\x27\x15\x2b\x20\x02\x01a\x01\x2a\x01b\x00", {"a": 42, "b": None}),
+        (b"\x2a\x02\x15\x01\x01\x07", 7),
+        (b"\x2c\x05Point" + struct.pack("<dd", 1, 2), (1.0, 2.0)),
+        (b"\x2e\x03sum\x00\x01\x04" + struct.pack("<Q", 3), 3),
+        (b'\x30\x01\x01\x02\x01\x01a\x01\x01\x01\x01b\x00\x07{"a":7}', {"a": 7}),
+        (b"\x34\x03" + struct.pack("<q", 123), timedelta(milliseconds=123)),
+    ],
+)
+def test_dynamic_types(consume: Consumer, body: bytes, expected: Any):
+    assert consume(_payload([("v", "Dynamic")], body + b"\x01\x09"), "UTC") == [expected, 9]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (b"\xff", "Unsupported Dynamic type index 0xff"),
+        (b"\x1e" * 65, "nesting too deep"),
+        (b"\x2b\x20" * 5000, "Dynamic value nesting too deep"),
+        (b"\x2c\x03x()", "Invalid Dynamic custom type name"),
+        (b"\x14\x03\x03U", "Unexpected end"),
+        (b"\x19\x09\x0a", "Invalid Dynamic decimal"),
+        (b"\x22\xff", "Invalid Dynamic interval"),
+        (b"\x2e\x03sum\x01", "Unsupported Dynamic SimpleAggregateFunction"),
+        (b"\x30\x02", "Unsupported Dynamic JSON version"),
+    ],
+)
+def test_invalid_dynamic(consume: Consumer, body: bytes, error: str):
+    with pytest.raises(ValueError, match=error):
+        consume(_payload([("v", "Dynamic")], body), None)
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+async def test_dynamic_streamed_one_byte_at_a_time(lazy: bool):
+    columns = [("v", "Map(String, Dynamic(max_types=2))"), ("tail", "UInt8")]
+    body = b"\x02\x01a\x00\x01b\x1e\x15\x01\x02hi\x07\x01\x01c\x02\x01\x01\x08"
+    parser = RowBinaryWithNamesAndTypesStreamParser(_one_byte_chunks(_payload(columns, body)), lazy=lazy)
+    rows = [row async for row in parser.rows()]
+    assert [row[1] for row in rows] == [7, 8]
+    assert [row[0] for row in rows] == [{"a": None, "b": ["hi"]}, {"c": 257}]
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_dynamic_nested_settings(as_dict: bool):
+    payload = _payload([("v", "Dynamic")], b"\x2f\x01\x01s\x15\x01\x01\xff")
+    for parse in (parse_rowbinary_with_names_and_types, parse_rowbinary_with_names_and_types_lazy):
+        _, types, rows = parse(payload, nested_as_dict=as_dict, binary_columns="v")
+        assert types == ["Dynamic"]
+        assert [row[0] for row in rows] == [[{"s": b"\xff"}] if as_dict else [(b"\xff",)]]

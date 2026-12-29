@@ -382,6 +382,7 @@ print(row["payload"])  # Output: b'\x00\xff\xfe\x01'
 
 - Applies at every level of nesting: `Array(String)` gives `list[bytes]`, `Map(String, String)`
   gives `dict[bytes, bytes]`.
+- For `Dynamic`, only strings and fixed strings switch to bytes. Other values keep their usual Python types.
 - `FixedString(N)` keeps its null padding, which `str` strips.
 - Available on `fetch`, `fetch_rows`, `fetchone`, `fetchval`, `stream` and `stream_rows`.
   `fetch_format` / `stream_format` return the payload undecoded, so there it raises `ChArgumentError`.
@@ -496,6 +497,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `Array(T)` | `list` | Elements converted recursively |
 | `Tuple(T1, T2, ...)` | `tuple` | Elements converted recursively; field names of a named tuple are dropped |
 | `Variant(T1, T2, ...)` | Value of the selected type or `None` | Each row can hold a different type |
+| `Dynamic` | Value of the type encoded with each value or `None` | Works inside containers such as `Map(String, Dynamic)` |
 | `Nested(...)` | `list[tuple]` | `list[dict[str, Any]]` with [`nested_as_dict=True`](#nested-columns) |
 | `Map(K, V)` | `dict` | Keys and values converted |
 | `Point` | `tuple[float, float]` | Coordinates in stored order |
@@ -510,7 +512,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `JSON` | `Any` | `json.loads()` result |
 | `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
 
-Not supported: `Dynamic`, `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
+Not supported: `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 
 **Python to ClickHouse conversion:**
 

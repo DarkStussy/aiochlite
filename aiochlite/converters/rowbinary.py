@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from aiochlite.exceptions import ChArgumentError, ChProtocolError
 
+from ._binary_types import read_binary_type
 from ._type_parsing import (
     BINARY_TYPE,
     FIXED_BINARY_TYPE,
@@ -552,6 +553,33 @@ def _variant_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], 
     return _variant_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
 
 
+# Internal names carry both client options through cached readers until the type is known.
+_DYNAMIC_TYPES = ("Dynamic", "TupleDynamic", "BinaryDynamic", "BinaryTupleDynamic")
+
+
+def _dynamic_handler(ch_type: str, resolve: Callable[[str], Callable[[_Reader], Any]]) -> Callable[[_Reader], Any]:
+    binary = ch_type.startswith("Binary")
+    tuples = "TupleDynamic" in ch_type
+
+    def _read_dynamic(reader: _Reader) -> Any:
+        value_type = read_binary_type(reader)
+        if tuples:
+            value_type = nested_as_tuples(value_type)
+        if binary:
+            value_type = to_binary_type(value_type)
+        try:
+            return resolve(value_type)(reader)
+        except RecursionError as error:
+            # Nested Dynamic values each start a new descriptor with its own depth counter.
+            raise ValueError("Dynamic value nesting too deep") from error
+
+    return _read_dynamic
+
+
+def _dynamic_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], Any]:
+    return _dynamic_handler(ch_type, lambda t: _reader_for_type(t, server_tz))
+
+
 def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict[Any, Any]]:
     inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
     key_type, value_type = split_type_arguments(inner)
@@ -697,6 +725,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "Nested": _nested_reader,
     "Tuple": _tuple_reader,
     "Variant": _variant_reader,
+    **dict.fromkeys(_DYNAMIC_TYPES, _dynamic_reader),
 }
 
 
@@ -1519,7 +1548,7 @@ def decode_types(
         ChArgumentError: If a name is not a result column or holds no text.
     """
     # The rewritten schema is also the decoder cache key. Keep the original header intact.
-    if not nested_as_dict and any("Nested(" in tp for tp in types):
+    if not nested_as_dict and any("Nested(" in tp or "Dynamic" in tp for tp in types):
         types = [nested_as_tuples(tp) for tp in types]
 
     if not binary_columns:
@@ -1741,6 +1770,11 @@ def _variant_skipper(ch_type: str) -> Callable[[_Reader], None]:
     return _variant_handler(ch_type, _skipper_for_type)
 
 
+def _dynamic_skipper(_: str) -> Callable[[_Reader], None]:
+    # Neither client option changes the wire layout.
+    return _dynamic_handler("Dynamic", _skipper_for_type)
+
+
 _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Array": lambda ch_type: _array_skipper(ch_type[6:-1]),
     "Binary": lambda _: lambda reader: reader.skip(reader.read_varuint()),
@@ -1751,6 +1785,7 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
     "Variant": _variant_skipper,
+    **dict.fromkeys(_DYNAMIC_TYPES, _dynamic_skipper),
     "UUID": lambda _: lambda reader: reader.skip(16),
 }
 

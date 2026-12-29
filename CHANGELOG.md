@@ -11,6 +11,7 @@
 - Decode `Nested` columns with `flatten_nested=0` as lists of tuples by default. Set
   `nested_as_dict=True` on `AsyncChClient` to get dictionaries keyed by field name.
 - Decode `Variant` values using the selected type and return `None` for NULL.
+- Decode `Dynamic` values, including NULL and mixed types inside arrays and maps.
 
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
