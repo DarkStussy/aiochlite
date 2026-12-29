@@ -1557,11 +1557,33 @@ async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
 def test_nested_fields(consume: Consumer):
     ch_type = r"Nested(`a\`b` UInt8, `код, x` Tuple(v String), tags Array(UInt8))"
     body = b"\x01\x07\x01x\x02\x03\x04\x00"
-    assert consume(_payload([("items", ch_type)], body), None) == [[{"a`b": 7, "код, x": ("x",), "tags": [3, 4]}], []]
+    payload = _payload([("items", ch_type)], body)
+    assert consume(payload, None) == [[(7, ("x",), [3, 4])], []]
+    _, types, rows = parse_rowbinary_with_names_and_types(payload, nested_as_dict=True)
+    assert types == [ch_type]
+    assert [row[0] for row in rows] == [[{"a`b": 7, "код, x": ("x",), "tags": [3, 4]}], []]
+
+
+def test_nested_decoder_cache_and_binary_columns():
+    ch_type = "Tuple(n Nested(data String), t Tuple(x UInt8))"
+    payload = _payload([("v", ch_type)], b"\x01\x01\xff\x07")
+    for as_dict in (False, True, False):
+        expected = [{"data": b"\xff"}] if as_dict else [(b"\xff",)]
+        for parse in (parse_rowbinary_with_names_and_types, parse_rowbinary_with_names_and_types_lazy):
+            _, types, rows = parse(payload, nested_as_dict=as_dict, binary_columns="v")
+            assert types == [ch_type]
+            assert [row[0] for row in rows] == [(expected, (7,))]
+
+
+def test_nested_uses_compiled_array_decoder_by_default():
+    types = rowbinary.decode_types(["v"], ["Nested(x UInt8, y String)"], None)
+    assert types == ["Array(Tuple(x UInt8, y String))"]
+    assert rowbinary._compiled_row_decoder(tuple(types), None, as_tuple=False) is not None
 
 
 @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
-async def test_nested_streamed_one_byte_at_a_time(lazy: bool):
+@pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
+async def test_nested_streamed_one_byte_at_a_time(lazy: bool, as_dict: bool):
     columns = [("items", "Nested(x UInt8, y Nullable(String))"), ("id", "UInt8")]
     body = b"\x02\x01\x00\x01a\x02\x01\x07\x00\x09"
 
@@ -1569,7 +1591,8 @@ async def test_nested_streamed_one_byte_at_a_time(lazy: bool):
         for byte in _payload(columns, body):
             yield bytes([byte])
 
-    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy)
+    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy, nested_as_dict=as_dict)
     rows = [row async for row in parser.rows()]
     assert [row[1] for row in rows] == [7, 9]
-    assert [row[0] for row in rows] == [[{"x": 1, "y": "a"}, {"x": 2, "y": None}], []]
+    expected = [{"x": 1, "y": "a"}, {"x": 2, "y": None}] if as_dict else [(1, "a"), (2, None)]
+    assert [row[0] for row in rows] == [expected, []]

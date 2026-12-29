@@ -170,12 +170,14 @@ class AsyncChClient:
         lazy_decode (bool): If True, decode row values lazily per cell. Worth it only when a
             small share of the selected columns is read; where exactly it breaks even depends on
             how expensive the skipped columns are to decode.
+        nested_as_dict (bool): Decode each Nested element as a dictionary keyed by field name
+            instead of a tuple. Ordinary Tuple columns are unaffected.
         enable_compression (bool): Enable HTTP compression.
         session (ClientSession | None): Session to send requests through. A session passed here
             stays the caller's: `close()` leaves it open, and its headers are left untouched.
     """
 
-    __slots__ = ("_core", "_database", "_http_client", "_lazy_decode", "_url")
+    __slots__ = ("_core", "_database", "_http_client", "_lazy_decode", "_nested_as_dict", "_url")
 
     def __init__(
         self,
@@ -184,11 +186,13 @@ class AsyncChClient:
         verify: bool = True,
         session: ClientSession | None = None,
         lazy_decode: bool = False,
+        nested_as_dict: bool = False,
         **kwargs: Unpack[ClientCoreOptions],
     ):
         self._url = url
         self._database = kwargs.get("database", "default")
         self._lazy_decode = lazy_decode
+        self._nested_as_dict = nested_as_dict
         self._core = ChClientCore(**kwargs)
 
         self._http_client = HttpClient(
@@ -288,6 +292,7 @@ class AsyncChClient:
                 byte_chunks,
                 lazy=self._lazy_decode,
                 server_tz=tz,
+                nested_as_dict=self._nested_as_dict,
                 binary_columns=binary_columns,
             )
             with _decoding():
@@ -304,13 +309,9 @@ class AsyncChClient:
         binary_columns: Collection[str] | str | None = None,
     ) -> list[Row]:
         payload, tz = await self._http_client.read(self._url, params=params, data=data)
-        server_tz = tz
+        parse = parse_rowbinary_with_names_and_types_lazy if self._lazy_decode else parse_rowbinary_with_names_and_types
         with _decoding():
-            names, _, rows = (
-                parse_rowbinary_with_names_and_types_lazy(payload, server_tz, binary_columns=binary_columns)
-                if self._lazy_decode
-                else parse_rowbinary_with_names_and_types(payload, server_tz, binary_columns=binary_columns)
-            )
+            names, _, rows = parse(payload, tz, binary_columns=binary_columns, nested_as_dict=self._nested_as_dict)
 
             index = {name: idx for idx, name in enumerate(names)}
             return [Row(names, values, index) for values in rows]
@@ -359,6 +360,7 @@ class AsyncChClient:
                 byte_chunks,
                 lazy=False,
                 server_tz=tz,
+                nested_as_dict=self._nested_as_dict,
                 binary_columns=kwargs.get("binary_columns"),
             )
             with _decoding():
@@ -395,6 +397,7 @@ class AsyncChClient:
                 payload,
                 tz,
                 as_tuple=True,
+                nested_as_dict=self._nested_as_dict,
                 binary_columns=kwargs.get("binary_columns"),
             )
             return list(rows)

@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Final
 from zoneinfo import ZoneInfo
@@ -150,17 +151,31 @@ def split_tuple_elements(type_list: str) -> list[str]:
 BINARY_TYPE: Final[str] = "Binary"
 FIXED_BINARY_TYPE: Final[str] = "FixedBinary"
 
-_BINARY_WRAPPERS: Final[tuple[str, ...]] = ("Nullable(", "LowCardinality(", "Array(")
+_TYPE_WRAPPERS: Final[tuple[str, ...]] = ("Nullable(", "LowCardinality(", "Array(")
 # `SimpleAggregateFunction` belongs here: its aggregate name matches no rule below, so rewriting
 # the argument list leaves the name alone.
-_BINARY_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", "Nested(", SIMPLE_AGGREGATE_PREFIX)
+_TYPE_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", "Nested(", SIMPLE_AGGREGATE_PREFIX)
 
 
-def _to_binary_element(element: str) -> str:
-    """Rewrite one container element, putting back the field name a named `Tuple` carries."""
+def _rewrite_element(element: str, rewrite: Callable[[str], str]) -> str:
+    """Preserve field names when rewriting the types inside Tuple and Nested."""
     name, element_type = split_field_name(element)
-    rewritten = to_binary_type(element_type)
+    rewritten = rewrite(element_type)
     return rewritten if name is None else f"{name} {rewritten}"
+
+
+def _rewrite_container(unwrapped: str, rewrite: Callable[[str], str]) -> str:
+    for prefix in _TYPE_WRAPPERS:
+        if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
+            return f"{prefix}{rewrite(unwrapped[len(prefix) : -1])})"
+
+    # Split rather than scanned: an enum label can quote anything, type names included.
+    for prefix in _TYPE_CONTAINERS:
+        if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
+            arguments = split_type_arguments(unwrapped[len(prefix) : -1])
+            return f"{prefix}{', '.join(_rewrite_element(argument, rewrite) for argument in arguments)})"
+
+    return unwrapped
 
 
 @lru_cache(maxsize=256)
@@ -173,17 +188,20 @@ def to_binary_type(ch_type: str) -> str:
     if unwrapped.startswith("FixedString(") and unwrapped.endswith(")"):
         return f"{FIXED_BINARY_TYPE}({unwrapped[12:-1].strip()})"
 
-    for prefix in _BINARY_WRAPPERS:
-        if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
-            return f"{prefix}{to_binary_type(unwrapped[len(prefix) : -1])})"
+    return _rewrite_container(unwrapped, to_binary_type)
 
-    # Split rather than scanned: an enum label can quote anything, type names included.
-    for prefix in _BINARY_CONTAINERS:
-        if unwrapped.startswith(prefix) and unwrapped.endswith(")"):
-            arguments = split_type_arguments(unwrapped[len(prefix) : -1])
-            return f"{prefix}{', '.join(_to_binary_element(argument) for argument in arguments)})"
 
-    return unwrapped
+@lru_cache(maxsize=256)
+def nested_as_tuples(ch_type: str) -> str:
+    """Use the Array(Tuple(...)) decoder for Nested, including inside other containers."""
+    if "Nested(" not in ch_type:
+        return ch_type
+
+    rewritten = _rewrite_container(ch_type, nested_as_tuples)
+    if rewritten.startswith("Nested("):
+        return f"Array(Tuple{rewritten[6:]})"
+
+    return rewritten
 
 
 def holds_text(ch_type: str) -> bool:

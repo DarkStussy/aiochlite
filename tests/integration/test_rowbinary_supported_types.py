@@ -12,6 +12,8 @@ import pytest
 from aiochlite import AsyncChClient
 from aiochlite.exceptions import ChProtocolError
 
+from ._types import ChConfig
+
 pytestmark = [pytest.mark.asyncio, pytest.mark.clickhouse]
 
 
@@ -241,15 +243,23 @@ async def test_rowbinary_simple_aggregate_function(ch_client: AsyncChClient):
 
 
 @pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
-async def test_rowbinary_nested(ch_client: AsyncChClient):
+async def test_rowbinary_nested(ch_client: AsyncChClient, clickhouse_config: ChConfig):
     query = """
         SELECT
             [(1, 'a'), (2, NULL)]::Nested(x UInt8, `tag, name` Nullable(String)) AS items,
             []::Nested(x UInt8) AS blank,
             toUInt8(7) AS tail
     """
-    row = await ch_client.fetchone(query, settings={"flatten_nested": 0})
-    assert row is not None
-    assert row["tail"] == 7
-    assert row["blank"] == []
-    assert row["items"] == [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}]
+    settings = {"flatten_nested": 0}
+    tuples = [(1, "a"), (2, None)]
+    dicts = [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}]
+    async with AsyncChClient(**clickhouse_config, nested_as_dict=True, lazy_decode=ch_client._lazy_decode) as named:
+        for client, expected in ((ch_client, tuples), (named, dicts)):
+            row = await client.fetchone(query, settings=settings)
+            assert row is not None
+            assert row["tail"] == 7
+            assert row["blank"] == []
+            assert row["items"] == expected
+            assert (await client.fetch(query, settings=settings))[0]["items"] == expected
+            assert await client.fetch_rows(query, settings=settings) == [(expected, [], 7)]
+            assert [r async for r in client.stream_rows(query, settings=settings)] == [(expected, [], 7)]

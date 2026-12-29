@@ -190,6 +190,23 @@ were read, and cost up to 45% when all of them were. Where it breaks even depend
 types and on how expensive the skipped ones are to decode, so leave it off unless your access
 pattern clearly matches — and measure your own query.
 
+### Nested columns
+
+When ClickHouse returns a `Nested(x UInt8, y String)` column, the default result is a list of
+tuples such as `[(1, "a"), (2, "b")]`. Set `nested_as_dict=True` on the client to keep the field names.
+
+```python
+async with AsyncChClient("http://localhost:8123", nested_as_dict=True) as client:
+    items = await client.fetchval(
+        "SELECT [(1, 'a'), (2, 'b')]::Nested(x UInt8, y String)",
+        settings={"flatten_nested": 0},
+    )
+    print(items)  # [{'x': 1, 'y': 'a'}, {'x': 2, 'y': 'b'}]
+```
+
+This option only affects decoding. It leaves ordinary `Tuple` values and separate arrays
+from flattened columns unchanged.
+
 ### Export Formats
 
 Get the raw server payload in any ClickHouse output format — Parquet, CSV, TSV, JSON, Arrow, ORC and more.
@@ -478,7 +495,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | **Composite** | | |
 | `Array(T)` | `list` | Elements converted recursively |
 | `Tuple(T1, T2, ...)` | `tuple` | Elements converted recursively; field names of a named tuple are dropped |
-| `Nested(...)` | `list[dict[str, Any]]` | With `flatten_nested=0`, each element keeps its field names. Flattened fields remain separate arrays. |
+| `Nested(...)` | `list[tuple]` | `list[dict[str, Any]]` with [`nested_as_dict=True`](#nested-columns) |
 | `Map(K, V)` | `dict` | Keys and values converted |
 | `Point` | `tuple[float, float]` | Coordinates in stored order |
 | `Ring`, `LineString` | `list` | Points |
