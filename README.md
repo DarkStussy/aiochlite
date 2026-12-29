@@ -1,4 +1,4 @@
-<h1 align="center">aiochlite</h1>
+<p align="center"><img src="https://raw.githubusercontent.com/darkstussy/aiochlite/main/docs/static/aiochlite.png" alt="aiochlite" width="360"></p>
 
 <p align="center">
   <a href="#installation"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-624BD3?style=flat-square&amp;logo=python&amp;logoColor=white&amp;labelColor=27253B"></a>
