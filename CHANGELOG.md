@@ -4,6 +4,8 @@
 
 ### Added
 - Python 3.15 support.
+- Decode `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString` and `MultiPolygon` as coordinate
+  tuples and nested lists.
 
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with
