@@ -2,9 +2,8 @@ name: Tests
 
 on:
   push:
-    branches:
-      - main
-    paths:
+    branches: [main]
+    paths: &paths
       - ".github/workflows/tests.yml"
       - "aiochlite/**"
       - "tests/**"
@@ -15,18 +14,8 @@ on:
       - "mypy.ini"
       - "uv.lock"
   pull_request:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/tests.yml"
-      - "aiochlite/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - ".pytest.toml"
-      - ".ruff.toml"
-      - "pyrightconfig.json"
-      - "mypy.ini"
-      - "uv.lock"
+    branches: [main]
+    paths: *paths
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -40,7 +29,48 @@ env:
   UV_MANAGED_PYTHON: "1"
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.diff.outputs.test }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for changes beyond documentation metadata
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the PR merge commit with its base, or the full push with its previous tip.
+          # A missing base (for example after a force push) should run the full suite.
+          if ! git diff --quiet "$BASE" HEAD -- . ':!docs/**' ':!README.md' ':!CHANGELOG.md' \
+              ':!CONTRIBUTING.md' ':!.readthedocs.yaml' ':!.github/workflows/docs.yml' ':!pyproject.toml'; then
+            echo "test=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git show "$BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import os
+          import tomllib
+          from pathlib import Path
+
+          def test_inputs(path):
+              config = tomllib.loads(path.read_text(encoding="utf-8"))
+              for field in ("urls", "description", "keywords"):
+                  config["project"].pop(field, None)
+              return config
+
+          before = test_inputs(Path(os.environ["RUNNER_TEMP"]) / "base.toml")
+          after = test_inputs(Path("pyproject.toml"))
+          print("test=true" if before != after else "test=false")
+          PYTHON
+
   test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +136,8 @@ jobs:
           fail_ci_if_error: false
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     name: Windows (Python ${{ matrix.python-version }})
     strategy:
       fail-fast: false
@@ -131,6 +163,8 @@ jobs:
         run: uv run pytest tests/core -q
 
   aiohttp-range:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     name: aiohttp (${{ matrix.label }})
     strategy:
       fail-fast: false

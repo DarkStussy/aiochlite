@@ -25,19 +25,10 @@ their own client.
 - [Lazy decoding and benchmarks](performance.md)
 - [Changelog](../CHANGELOG.md)
 
-## Build the documentation
+## Contributing
 
-From the repository root, run the same command as the Docs workflow.
-
-```bash
-uv run --locked --python 3.12 --isolated --no-dev \
-  --with-requirements docs/requirements.txt \
-  sphinx-build -W --keep-going -b html docs docs/_build/html
-```
-
-Open `docs/_build/html/index.html`. The build includes an API reference
-generated from the package, the quickstart from the project README
-and the changelog from the same checkout.
+See the [contributing guide](../CONTRIBUTING.md) to set up a checkout, run
+tests and [build the documentation](../CONTRIBUTING.md#build-the-documentation).
 
 ## Read the Docs
 

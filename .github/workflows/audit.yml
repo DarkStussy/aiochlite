@@ -1,20 +1,15 @@
 name: Audit
 
 on:
+  # The Docs build checks lockfile freshness on pyproject.toml changes.
   push:
-    branches:
-      - main
-    paths:
+    branches: [main]
+    paths: &paths
       - ".github/workflows/audit.yml"
-      - "pyproject.toml"
       - "uv.lock"
   pull_request:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/audit.yml"
-      - "pyproject.toml"
-      - "uv.lock"
+    branches: [main]
+    paths: *paths
   schedule:
     # Advisories land against versions that are already locked, so re-run weekly.
     - cron: "0 6 * * 1"
@@ -37,7 +32,7 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Export locked dependencies
-        run: uv export --all-extras --no-hashes --no-emit-project --format requirements-txt -o "${RUNNER_TEMP}/requirements.txt"
+        run: uv export --locked --all-extras --no-hashes --no-emit-project --format requirements-txt -o "${RUNNER_TEMP}/requirements.txt"
 
       - name: Audit
         run: uv run --with pip-audit --isolated pip-audit -r "${RUNNER_TEMP}/requirements.txt"
