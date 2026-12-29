@@ -1484,3 +1484,34 @@ def test_geo_types(ch_type: str, depth: int, consume: Consumer):
 def test_array_of_points_and_empty_ring():
     body = b"\x02" + struct.pack("<dddd", 1, 2, 3, 4) + b"\x00\x07"
     assert _decode([("a", "Array(Point)"), ("r", "Ring"), ("id", "UInt8")], body) == [[[(1.0, 2.0), (3.0, 4.0)], [], 7]]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "Nanosecond",
+        "Microsecond",
+        "Millisecond",
+        "Second",
+        "Minute",
+        "Hour",
+        "Day",
+        "Week",
+        "Month",
+        "Quarter",
+        "Year",
+    ],
+)
+def test_interval_counts(unit: str, consume: Consumer):
+    ch_type = f"Interval{unit}"
+    counts = [-(2**63), 0, 2**63 - 1]
+    payload = _payload([("duration", ch_type)], struct.pack("<qqq", *counts))
+    assert consume(payload, None) == counts
+    assert rowbinary._fixed_field(ch_type, None) == ("q", None)
+    assert rowbinary._fixed_width(ch_type) == 8
+
+
+def test_nullable_interval_in_array():
+    body = b"\x02\x01\x00" + struct.pack("<q", -3) + b"\x07"
+    assert _decode([("a", "Array(Nullable(IntervalMonth))"), ("id", "UInt8")], body) == [[[None, -3], 7]]

@@ -468,6 +468,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `DateTime64(P)` | `datetime` | `tzinfo` only if the type includes a timezone |
 | `Time` | `timedelta` | Signed seconds; supports values beyond 24h |
 | `Time64(P)` | `timedelta` | `timedelta` is microsecond-precision, so `P > 6` is truncated |
+| `IntervalNanosecond` through `IntervalYear` | `int` | Signed count in the declared unit |
 | **Special** | | |
 | `UUID` | `UUID` | |
 | `IPv4` | `ipaddress.IPv4Address` | |
@@ -490,7 +491,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `JSON` | `Any` | `json.loads()` result |
 | `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
 
-Not supported: `Variant`, `Dynamic`, `Interval*`, `BFloat16`, `Nested` (with `flatten_nested=0`),
+Not supported: `Variant`, `Dynamic`, `BFloat16`, `Nested` (with `flatten_nested=0`),
 `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 
 **Python to ClickHouse conversion:**
