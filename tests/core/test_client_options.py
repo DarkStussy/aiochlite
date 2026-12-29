@@ -1,6 +1,6 @@
 import pytest
 
-from aiochlite import AsyncChClient
+from aiochlite import AsyncChClient, ChArgumentError
 from aiochlite.core import ChClientCore
 
 
@@ -33,3 +33,19 @@ def test_settings_override_the_client_defaults():
     params = ChClientCore().build_query_params(settings={"output_format_json_quote_64bit_integers": 1})
 
     assert params["output_format_json_quote_64bit_integers"] == 1
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+async def test_non_finite_float_names_the_query_parameter(value: float):
+    client = AsyncChClient()
+    try:
+        with pytest.raises(ChArgumentError) as exc:
+            await client.fetchval("SELECT {limit_value:Float64}", params={"limit_value": value})
+    finally:
+        await client.close()
+
+    message = str(exc.value)
+    assert "'limit_value'" in message
+    assert str(value) in message
+    assert "SQL" in message
+    assert "insert()" in message
