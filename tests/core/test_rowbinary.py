@@ -1337,6 +1337,11 @@ def _payload(columns: list[tuple[str, str]], body: bytes) -> bytes:
     return b"".join(parts) + body
 
 
+async def _one_byte_chunks(payload: bytes) -> AsyncIterator[bytes]:
+    for byte in payload:
+        yield bytes([byte])
+
+
 def _decode(columns: list[tuple[str, str]], body: bytes) -> list[Any]:
     """Rows from one payload, with the eager and lazy paths asserted to agree."""
     eager = [list(row) for row in parse_rowbinary_with_names_and_types(_payload(columns, body), "UTC")[2]]
@@ -1541,11 +1546,8 @@ async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
     body = struct.pack("<ddHqB", 1.5, -2.0, 0x3FA0, -3, 7)
     body += struct.pack("<ddHqB", -4.0, 5.5, 0xC020, 6, 9)
 
-    async def _chunks():
-        for byte in _payload(columns, body):
-            yield bytes([byte])
-
-    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy)
+    chunks = _one_byte_chunks(_payload(columns, body))
+    parser = RowBinaryWithNamesAndTypesStreamParser(chunks, lazy=lazy)
     rows = [row async for row in parser.rows()]
     assert [list(row) for row in rows] == [
         [(1.5, -2.0), 1.25, -3, 7],
@@ -1595,12 +1597,50 @@ async def test_nested_streamed_one_byte_at_a_time(lazy: bool, as_dict: bool):
     columns = [("items", "Nested(x UInt8, `tag, name` Nullable(String))"), ("id", "UInt8")]
     body = b"\x02\x01\x00\x01a\x02\x01\x07\x00\x09"
 
-    async def _chunks():
-        for byte in _payload(columns, body):
-            yield bytes([byte])
-
-    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy, nested_as_dict=as_dict)
+    chunks = _one_byte_chunks(_payload(columns, body))
+    parser = RowBinaryWithNamesAndTypesStreamParser(chunks, lazy=lazy, nested_as_dict=as_dict)
     rows = [row async for row in parser.rows()]
     assert [row[1] for row in rows] == [7, 9]
     expected = [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}] if as_dict else [(1, "a"), (2, None)]
     assert [row[0] for row in rows] == [expected, []]
+
+
+@_PARSERS
+def test_array_of_variants(consume: Consumer):
+    columns = [("v", "Array(Variant(String, Tuple(UInt8, String)))")]
+    body = b"\x03\x01\x07\x01x\xff\x00\x02hi\x00"
+    assert consume(_payload(columns, body), None) == [[(7, "x"), None, "hi"], []]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [(b"\x02", "Invalid Variant discriminant 2"), (b"\x01\x00", "Unexpected end of data")],
+)
+def test_invalid_variant(body: bytes, error: str, consume: Consumer):
+    with pytest.raises(ValueError, match=error):
+        consume(_payload([("v", "Variant(String, UInt64)")], body), None)
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+async def test_variant_streamed_one_byte_at_a_time(lazy: bool):
+    columns = [("v", "Variant(String, UInt64)"), ("id", "UInt8")]
+    body = b"\x01" + struct.pack("<Q", 42) + b"\x07\xff\x08\x00\x02hi\x09"
+
+    chunks = _one_byte_chunks(_payload(columns, body))
+    parser = RowBinaryWithNamesAndTypesStreamParser(chunks, lazy=lazy)
+    rows = [row async for row in parser.rows()]
+    assert [row[1] for row in rows] == [7, 8, 9]
+    assert [row[0] for row in rows] == [42, None, "hi"]
+
+
+@pytest.mark.parametrize("as_dict", [False, True], ids=["tuples", "dicts"])
+def test_variant_keeps_header_order_after_nested_rewrite(as_dict: bool):
+    # Array(Tuple(...)) would sort before Date, but Nested still has discriminant 1.
+    ch_type = "Variant(Date, Nested(n UInt8, s String))"
+    payload = _payload([("v", ch_type)], b"\x01\x01\x01\x01s")
+    expected = [{"n": 1, "s": "s"}] if as_dict else [(1, "s")]
+    for parse in (parse_rowbinary_with_names_and_types, parse_rowbinary_with_names_and_types_lazy):
+        _, types, rows = parse(payload, nested_as_dict=as_dict)
+        assert types == [ch_type]
+        assert [row[0] for row in rows] == [expected]

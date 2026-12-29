@@ -263,3 +263,17 @@ async def test_rowbinary_nested(ch_client: AsyncChClient, clickhouse_config: ChC
             assert (await client.fetch(query, settings=settings))[0]["items"] == expected
             assert await client.fetch_rows(query, settings=settings) == [(expected, [], 7)]
             assert [r async for r in client.stream_rows(query, settings=settings)] == [(expected, [], 7)]
+
+
+@pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
+async def test_rowbinary_variant(ch_client: AsyncChClient):
+    query = """
+        SELECT arrayJoin([
+            42::Variant(UInt64, String),
+            'hi'::Variant(UInt64, String),
+            NULL::Variant(UInt64, String)
+        ]) AS v, toUInt8(7) AS tail
+    """
+    rows = await ch_client.fetch(query)
+    assert [row["tail"] for row in rows] == [7, 7, 7]
+    assert [row["v"] for row in rows] == [42, "hi", None]
