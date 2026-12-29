@@ -117,24 +117,3 @@ async def test_fetch_format_with_params(ch_client: AsyncChClient, make_table: Ta
     )
 
     assert payload.decode() == '0,"row_0"\n1,"row_1"\n2,"row_2"\n'
-
-
-async def test_fetch_parquet_is_deprecated(ch_client: AsyncChClient, make_table: TableFactory) -> None:
-    table = await _prepare_test_table(ch_client, make_table)
-    query = f"SELECT id, name FROM {table} ORDER BY id"
-
-    with pytest.deprecated_call():
-        payload = await ch_client.fetch_parquet(query)
-
-    assert payload == await ch_client.fetch_format(query, "Parquet")
-
-
-async def test_stream_parquet_is_deprecated(ch_client: AsyncChClient, make_table: TableFactory) -> None:
-    table = await _prepare_test_table(ch_client, make_table)
-    query = f"SELECT id, name FROM {table} ORDER BY id"
-
-    with pytest.deprecated_call():
-        chunks = ch_client.stream_parquet(query)
-
-    streamed = b"".join([chunk async for chunk in chunks])
-    assert streamed == await ch_client.fetch_format(query, "Parquet")

@@ -15,6 +15,10 @@
   Dynamic map keys that collide in Python or cannot be hashed raise `ChProtocolError`.
 - Decode `UInt512`, `Int512` and `Decimal512` values.
 
+### Removed
+- Removed `AsyncChClient.fetch_parquet()` and `AsyncChClient.stream_parquet()`. Use
+  `fetch_format(query, "Parquet")` and `stream_format(query, "Parquet")`, respectively.
+
 ### Fixed
 - Preserve all digits of decimals when their precision exceeds the Python decimal context.
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with

@@ -241,10 +241,6 @@ ndjson = await client.fetch_format(
 
 Any other output format the server accepts can still be passed at runtime (type checkers will flag it).
 
-> [!WARNING]
-> `fetch_parquet()` and `stream_parquet()` are deprecated and will be removed in a future release.
-> Use `fetch_format(query, "Parquet")` and `stream_format(query, "Parquet")` instead.
-
 ### Query Parameters
 
 ```python
