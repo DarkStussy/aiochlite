@@ -1,9 +1,7 @@
-import math
 from collections.abc import Mapping
 from typing import Any, TypedDict, Unpack
 
 from aiochlite.converters import quote_identifier, to_clickhouse
-from aiochlite.exceptions import ChArgumentError
 
 from .models import ExternalTable
 
@@ -62,13 +60,7 @@ class ChClientCore:
 
         if params:
             for key, value in params.items():
-                converted = to_clickhouse(value)
-                if isinstance(converted, float) and not math.isfinite(converted):
-                    raise ChArgumentError(
-                        f"Query parameter {key!r} must be finite, got {converted}. "
-                        "Use a SQL literal or pass the value to insert()."
-                    )
-                url_params[f"param_{key}"] = converted
+                url_params[f"param_{key}"] = to_clickhouse(value, param_name=key)
 
         if external_tables:
             for name, external_table in external_tables.items():

@@ -1,3 +1,5 @@
+from enum import Enum
+
 import pytest
 
 from aiochlite import AsyncChClient, ChArgumentError
@@ -49,3 +51,21 @@ async def test_non_finite_float_names_the_query_parameter(value: float):
     assert str(value) in message
     assert "SQL" in message
     assert "insert()" in message
+
+
+class CustomFloat(float):
+    pass
+
+
+class Limit(Enum):
+    UNBOUNDED = CustomFloat("inf")
+
+
+@pytest.mark.parametrize("value", [CustomFloat("nan"), CustomFloat("inf"), CustomFloat("-inf"), Limit.UNBOUNDED])
+def test_non_finite_float_subclass_is_rejected_before_string_conversion(value: CustomFloat | Limit):
+    with pytest.raises(ChArgumentError, match="limit_value"):
+        ChClientCore().build_query_params(params={"limit_value": value})
+
+
+def test_finite_float_subclass_keeps_its_parameter_format():
+    assert ChClientCore().build_query_params(params={"v": CustomFloat(1.25)})["param_v"] == "1.25"
