@@ -21,6 +21,7 @@ arrive or write a Parquet file directly from the response.
 - [API reference](https://aiochlite.readthedocs.io/en/latest/api.html)
 - [Type conversion](https://aiochlite.readthedocs.io/en/latest/types.html)
 - [Benchmarks](#benchmarks)
+- [Contributing](https://aiochlite.readthedocs.io/en/latest/contributing.html)
 - [Changelog](https://aiochlite.readthedocs.io/en/latest/changelog.html)
 
 ## Installation

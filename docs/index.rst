@@ -61,4 +61,5 @@ create their own client.
 
    api
    performance
+   contributing
    changelog

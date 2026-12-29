@@ -10,6 +10,7 @@ on:
       - "docs/**"
       - "README.md"
       - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
       - "pyproject.toml"
       - "uv.lock"
   pull_request:
