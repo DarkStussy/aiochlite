@@ -11,8 +11,8 @@ a field on first access. This adds overhead when you read every field.
 Tuple results always decode eagerly.
 
 ```python
-async with AsyncChClient(lazy_decode=True) as client:
-    rows = await client.fetch("SELECT number, toString(number) AS label FROM numbers(5)")
+async with AsyncChClient(lazy_decode=True) as lazy_client:
+    rows = await lazy_client.fetch("SELECT number, toString(number) AS label FROM numbers(5)")
     for row in rows:
         if row.number == 2:
             print(row.label)

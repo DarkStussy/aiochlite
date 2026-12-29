@@ -47,8 +47,8 @@ To control timeouts or share a connection pool, pass an `aiohttp` session.
 from aiohttp import ClientSession, ClientTimeout
 
 async with ClientSession(timeout=ClientTimeout(total=30)) as session:
-    async with AsyncChClient(session=session, enable_compression=True) as client:
-        print(await client.fetchval("SELECT version()"))
+    async with AsyncChClient(session=session, enable_compression=True) as shared_client:
+        print(await shared_client.fetchval("SELECT version()"))
 ```
 
 Your session controls TLS verification and stays open when the client closes.
