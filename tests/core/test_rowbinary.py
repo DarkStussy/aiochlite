@@ -1457,3 +1457,30 @@ def test_skipping_keeps_the_fixed_width_shortcut_where_nothing_is_nullable():
 
     assert rowbinary._fixed_width("SimpleAggregateFunction(sum, UInt64)") == 8
     assert _lazy_rows(columns, body) == [[[1, 2]]]
+
+
+@_PARSERS
+@pytest.mark.parametrize(
+    ("ch_type", "depth"),
+    [
+        ("Point", 0),
+        ("Ring", 1),
+        ("LineString", 1),
+        ("Polygon", 2),
+        ("MultiLineString", 2),
+        ("MultiPolygon", 3),
+    ],
+)
+def test_geo_types(ch_type: str, depth: int, consume: Consumer):
+    point = (-1.25, 2.5)
+    body = b"\x01" * depth + struct.pack("<dd", *point)
+    expected: Any = point
+    for _ in range(depth):
+        expected = [expected]
+    payload = _payload([("shape", ch_type), ("id", "UInt8")], (body + b"\x07") * 2)
+    assert consume(payload, None) == [expected, expected]
+
+
+def test_array_of_points_and_empty_ring():
+    body = b"\x02" + struct.pack("<dddd", 1, 2, 3, 4) + b"\x00\x07"
+    assert _decode([("a", "Array(Point)"), ("r", "Ring"), ("id", "UInt8")], body) == [[[(1.0, 2.0), (3.0, 4.0)], [], 7]]
