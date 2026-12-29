@@ -1533,3 +1533,21 @@ def test_bfloat16_in_mixed_row():
     columns = [("a", "Array(BFloat16)"), ("v", "Nullable(BFloat16)"), ("s", "String")]
     body = b"\x02\xa0\x3f\x20\xc0\x00\x80\x3f\x01x"
     assert _decode(columns, body) == [[[1.25, -2.5], 1.0, "x"]]
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
+    columns = [("point", "Point"), ("value", "BFloat16"), ("days", "IntervalDay"), ("id", "UInt8")]
+    body = struct.pack("<ddHqB", 1.5, -2.0, 0x3FA0, -3, 7)
+    body += struct.pack("<ddHqB", -4.0, 5.5, 0xC020, 6, 9)
+
+    async def _chunks():
+        for byte in _payload(columns, body):
+            yield bytes([byte])
+
+    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy)
+    rows = [row async for row in parser.rows()]
+    assert [list(row) for row in rows] == [
+        [(1.5, -2.0), 1.25, -3, 7],
+        [(-4.0, 5.5), -2.5, 6, 9],
+    ]
