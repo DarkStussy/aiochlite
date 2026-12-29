@@ -60,7 +60,7 @@ class ChClientCore:
 
         if params:
             for key, value in params.items():
-                url_params[f"param_{key}"] = to_clickhouse(value)
+                url_params[f"param_{key}"] = to_clickhouse(value, param_name=key)
 
         if external_tables:
             for name, external_table in external_tables.items():

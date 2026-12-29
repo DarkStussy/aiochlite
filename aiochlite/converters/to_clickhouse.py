@@ -1,8 +1,11 @@
+import math
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from typing import Any
 from uuid import UUID
+
+from aiochlite.exceptions import ChArgumentError
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
@@ -167,17 +170,29 @@ def _parameter_text(value: Any) -> str:
     return _escape_ch_string_literal(str(value))
 
 
-def to_clickhouse(value: Any) -> str | int | float:
+def _validate_query_param(value: object, param_name: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ChArgumentError(
+            f"Query parameter {param_name!r} must be finite, got {float.__repr__(value)}. "
+            "Use a SQL literal or insert() instead."
+        )
+
+
+def to_clickhouse(value: Any, *, param_name: str | None = None) -> str | int | float:
     """
     Convert Python value to ClickHouse parameter format.
 
     Args:
         value (Any): Python value to convert.
+        param_name: When provided, validate the scalar for use in the query URL.
 
     Returns:
         str | int | float: Converted value suitable for ClickHouse.
     """
     value = _enum_value(value)
+    if param_name is not None:
+        _validate_query_param(value, param_name)
+
     if value is None:
         # Already the escaped-format null.
         out: str | int | float = "\\N"

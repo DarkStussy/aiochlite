@@ -286,6 +286,10 @@ result = await client.fetch(
 - Date/Time: `datetime`, `date`, `timedelta`
 - Special: `UUID`, `Decimal`, `bytes`, `enum.Enum`
 
+A scalar `float` parameter must be finite. For `nan`, `inf`, or `-inf`, use a SQL literal
+(e.g. `SELECT nan`) or pass the value in a row to `insert()`. Passing one as a scalar parameter
+raises `ChArgumentError` naming the parameter.
+
 Microseconds are kept, so a `DateTime` column rejects a value that has them — use `DateTime64`
 or `.replace(microsecond=0)`.
 
