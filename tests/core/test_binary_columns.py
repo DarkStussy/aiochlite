@@ -166,6 +166,7 @@ def test_a_fixedstring_column_keeps_every_byte_it_holds(consume: Consumer):
             _encode_varuint(1) + _encode_bytes(_BINARY) + _encode_bytes(b"\xfe"),
             {_BINARY: b"\xfe"},
         ),
+        ("Nested(data String)", b"\x01" + _encode_bytes(_BINARY), [{"data": _BINARY}]),
         ("Tuple(String, UInt8)", _encode_bytes(_BINARY) + b"\x07", (_BINARY, 7)),
     ],
 )

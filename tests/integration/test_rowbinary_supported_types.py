@@ -238,3 +238,18 @@ async def test_rowbinary_simple_aggregate_function(ch_client: AsyncChClient):
     assert row["arr"] == [0, 1, 2]
     assert row["m"] == {1: 2}
     assert row["text"] == "0"
+
+
+@pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
+async def test_rowbinary_nested(ch_client: AsyncChClient):
+    query = """
+        SELECT
+            [(1, 'a'), (2, NULL)]::Nested(x UInt8, `tag, name` Nullable(String)) AS items,
+            []::Nested(x UInt8) AS blank,
+            toUInt8(7) AS tail
+    """
+    row = await ch_client.fetchone(query, settings={"flatten_nested": 0})
+    assert row is not None
+    assert row["tail"] == 7
+    assert row["blank"] == []
+    assert row["items"] == [{"x": 1, "tag, name": "a"}, {"x": 2, "tag, name": None}]

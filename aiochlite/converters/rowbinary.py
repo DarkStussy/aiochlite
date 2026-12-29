@@ -23,6 +23,7 @@ from ._type_parsing import (
     holds_text,
     parse_timezone,
     simple_aggregate_element,
+    split_nested_field,
     split_tuple_elements,
     split_type_arguments,
     to_binary_type,
@@ -520,6 +521,16 @@ def _array_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], li
     return _read_array
 
 
+def _nested_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], list[dict[str, Any]]]:
+    fields = (split_nested_field(field) for field in split_type_arguments(ch_type[7:-1]))
+    readers = tuple((name, _reader_for_type(field_type, server_tz)) for name, field_type in fields)
+
+    def _read_nested(reader: _Reader) -> list[dict[str, Any]]:
+        return [{name: read(reader) for name, read in readers} for _ in range(reader.read_varuint())]
+
+    return _read_nested
+
+
 def _map_reader(ch_type: str, server_tz: str | None) -> Callable[[_Reader], dict[Any, Any]]:
     inner = ch_type[ch_type.index("(") + 1 : ch_type.rindex(")")]
     key_type, value_type = split_type_arguments(inner)
@@ -662,6 +673,7 @@ _TZ_AWARE_READERS: dict[str, Callable[[str, str | None], Callable[[_Reader], Any
     "DateTime": _datetime_reader,
     "DateTime64": _datetime64_reader,
     "Map": _map_reader,
+    "Nested": _nested_reader,
     "Tuple": _tuple_reader,
 }
 
@@ -1699,6 +1711,7 @@ _COMPLEX_SKIPPERS: dict[str, Callable[[str], Callable[[_Reader], None]]] = {
     "Time64": lambda _: lambda reader: reader.skip(8),
     "JSON": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Map": _map_skipper,
+    "Nested": lambda ch_type: _array_skipper(f"Tuple{ch_type[6:]}"),
     "String": lambda _: lambda reader: reader.skip(reader.read_varuint()),
     "Tuple": _tuple_skipper,
     "UUID": lambda _: lambda reader: reader.skip(16),

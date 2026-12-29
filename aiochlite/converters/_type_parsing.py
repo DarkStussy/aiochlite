@@ -125,6 +125,21 @@ def split_field_name(element: str) -> tuple[str | None, str]:
     return (match.group().strip(), element[match.end() :].strip()) if match else (None, element)
 
 
+_NAME_ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def split_nested_field(element: str) -> tuple[str, str]:
+    """Return the actual field name for a Nested dictionary key, without SQL quoting."""
+    name, field_type = split_field_name(element)
+    if name is None:
+        raise ValueError(f"Missing Nested field name: {element}")
+
+    if name.startswith("`"):
+        name = re.sub(r"\\(.)", lambda m: _NAME_ESCAPES.get(m[1], m[1]), name[1:-1])
+
+    return name, field_type
+
+
 @lru_cache(maxsize=256)
 def split_tuple_elements(type_list: str) -> list[str]:
     """The element types of a `Tuple` argument list, with any field names dropped."""
@@ -138,7 +153,7 @@ FIXED_BINARY_TYPE: Final[str] = "FixedBinary"
 _BINARY_WRAPPERS: Final[tuple[str, ...]] = ("Nullable(", "LowCardinality(", "Array(")
 # `SimpleAggregateFunction` belongs here: its aggregate name matches no rule below, so rewriting
 # the argument list leaves the name alone.
-_BINARY_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", SIMPLE_AGGREGATE_PREFIX)
+_BINARY_CONTAINERS: Final[tuple[str, ...]] = ("Map(", "Tuple(", "Nested(", SIMPLE_AGGREGATE_PREFIX)
 
 
 def _to_binary_element(element: str) -> str:

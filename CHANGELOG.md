@@ -8,6 +8,7 @@
   tuples and nested lists.
 - Decode all eleven `Interval` types as signed integer counts in their original units.
 - Decode `BFloat16` as a Python `float`.
+- Decode `Nested` columns with `flatten_nested=0` as lists of dictionaries keyed by field name.
 
 ### Fixed
 - Passing `nan`, `inf`, or `-inf` as a scalar query parameter now raises `ChArgumentError` with

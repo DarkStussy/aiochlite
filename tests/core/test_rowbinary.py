@@ -1551,3 +1551,25 @@ async def test_streaming_mixed_fixed_width_rows_one_byte_at_a_time(lazy: bool):
         [(1.5, -2.0), 1.25, -3, 7],
         [(-4.0, 5.5), -2.5, 6, 9],
     ]
+
+
+@_PARSERS
+def test_nested_fields(consume: Consumer):
+    ch_type = r"Nested(`a\`b` UInt8, `код, x` Tuple(v String), tags Array(UInt8))"
+    body = b"\x01\x07\x01x\x02\x03\x04\x00"
+    assert consume(_payload([("items", ch_type)], body), None) == [[{"a`b": 7, "код, x": ("x",), "tags": [3, 4]}], []]
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+async def test_nested_streamed_one_byte_at_a_time(lazy: bool):
+    columns = [("items", "Nested(x UInt8, y Nullable(String))"), ("id", "UInt8")]
+    body = b"\x02\x01\x00\x01a\x02\x01\x07\x00\x09"
+
+    async def _chunks():
+        for byte in _payload(columns, body):
+            yield bytes([byte])
+
+    parser = RowBinaryWithNamesAndTypesStreamParser(_chunks(), lazy=lazy)
+    rows = [row async for row in parser.rows()]
+    assert [row[1] for row in rows] == [7, 9]
+    assert [row[0] for row in rows] == [[{"x": 1, "y": "a"}, {"x": 2, "y": None}], []]

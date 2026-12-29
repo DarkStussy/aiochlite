@@ -478,6 +478,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | **Composite** | | |
 | `Array(T)` | `list` | Elements converted recursively |
 | `Tuple(T1, T2, ...)` | `tuple` | Elements converted recursively; field names of a named tuple are dropped |
+| `Nested(...)` | `list[dict[str, Any]]` | With `flatten_nested=0`, each element keeps its field names. Flattened fields remain separate arrays. |
 | `Map(K, V)` | `dict` | Keys and values converted |
 | `Point` | `tuple[float, float]` | Coordinates in stored order |
 | `Ring`, `LineString` | `list` | Points |
@@ -491,8 +492,7 @@ aiochlite uses ClickHouse’s `RowBinaryWithNamesAndTypes` for result decoding:
 | `JSON` | `Any` | `json.loads()` result |
 | `Nothing` | `None` | Only ever seen as `Nullable(Nothing)`, the type of a bare `NULL` |
 
-Not supported: `Variant`, `Dynamic`, `Nested` (with `flatten_nested=0`),
-`AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
+Not supported: `Variant`, `Dynamic`, `AggregateFunction` and `QBit`. Selecting one raises `ChProtocolError`.
 
 **Python to ClickHouse conversion:**
 
