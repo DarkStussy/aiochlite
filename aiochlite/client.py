@@ -1,6 +1,6 @@
 import re
 import warnings
-from collections.abc import AsyncGenerator, AsyncIterator, Collection
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Collection
 from contextlib import aclosing, contextmanager, suppress
 from typing import Any, Generator, Literal, Mapping, Self, Sequence, TypedDict, Unpack, cast
 
@@ -19,6 +19,7 @@ from .core import (
     InsertData,
     Row,
     build_external_data,
+    build_format_body,
     build_insert_body,
     serialize_rows,
     take_first_row,
@@ -540,14 +541,64 @@ class AsyncChClient:
 
         format_name, rows = serialize_rows(*taken)
 
+        params, statement = self._prepare_insert(
+            table, format_name, database=database, column_names=column_names, settings=settings
+        )
+        await self._http_client.post(self._url, params=params, data=build_insert_body(statement, rows))
+
+    async def insert_format(
+        self,
+        table: str,
+        data: bytes | AsyncIterable[bytes],
+        format_name: str,
+        *,
+        database: str | None = None,
+        column_names: Sequence[str] | None = None,
+        settings: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Insert bytes already encoded in a ClickHouse input format.
+
+        Pass a bytes object or an async iterable of byte chunks, such as the result
+        of ``stream_format()``. Empty input sends no request. The client closes the
+        source iterator if it has ``aclose()``. A failed upload may leave partial writes.
+
+        Args:
+            table (str): Destination table.
+            data: Encoded data. Chunks may split a row or a binary value.
+            format_name (str): ClickHouse input format, e.g. ``Parquet`` or ``Native``.
+            database: Destination database. Defaults to the client's database.
+            column_names: Destination columns in input order.
+            settings: ClickHouse settings for this insert.
+
+        Raises:
+            ChArgumentError: If the format name is not a single identifier.
+            TypeError: If a chunk is not bytes.
+            ChClientError: If insertion fails.
+        """
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", format_name):
+            raise ChArgumentError("Expected a single ClickHouse input format name.")
+
+        params, statement = self._prepare_insert(
+            table, format_name, database=database, column_names=column_names, settings=settings
+        )
+        async with build_format_body(statement, data) as body:
+            if body is not None:
+                await self._http_client.post(self._url, params=params, data=body)
+
+    def _prepare_insert(
+        self,
+        table: str,
+        format_name: str,
+        *,
+        database: str | None,
+        column_names: Sequence[str] | None,
+        settings: Mapping[str, Any] | None,
+    ) -> tuple[dict[str, Any], str]:
         columns_clause = f" ({', '.join(quote_identifier(name) for name in column_names)})" if column_names else ""
         statement = f"INSERT INTO {{_db:Identifier}}.{{_table:Identifier}}{columns_clause} FORMAT {format_name}\n"
 
-        await self._http_client.post(
-            self._url,
-            params=self._core.build_query_params(
-                params={"_db": database or self._database, "_table": table},
-                settings=settings,
-            ),
-            data=build_insert_body(statement, rows),
+        params = self._core.build_query_params(
+            params={"_db": database or self._database, "_table": table},
+            settings=settings,
         )
+        return params, statement

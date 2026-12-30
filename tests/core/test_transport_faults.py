@@ -4,7 +4,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 import pytest
 from aiohttp import ClientSession, ClientTimeout
 
-from aiochlite import AsyncChClient, ChTransportError
+from aiochlite import AsyncChClient, ChServerError, ChTransportError
 
 # RowBinaryWithNamesAndTypes: one `UInt8` column named `n`, then two rows.
 _BODY = b"\x01" + b"\x01n" + b"\x05UInt8" + b"\x01\x02"
@@ -22,13 +22,11 @@ async def _cut_mid_body(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
     await _read_request(reader)
     writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n" + _BODY)
     await writer.drain()
-    writer.close()
 
 
 async def _hang_up(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
     """Close before answering at all."""
     await _read_request(reader)
-    writer.close()
 
 
 async def _never_answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -51,7 +49,10 @@ async def faulty_client() -> AsyncIterator[Callable[..., Awaitable[AsyncChClient
             task = asyncio.current_task()
             if task is not None:
                 handlers.add(task)
-            await handler(reader, writer)
+            try:
+                await handler(reader, writer)
+            finally:
+                writer.close()
 
         return _run
 
@@ -113,3 +114,111 @@ async def test_timeout_is_a_transport_error(faulty_client: Callable[..., Awaitab
 
     with pytest.raises(ChTransportError):
         await client.fetch("SELECT n FROM t")
+
+
+async def _read_until_disconnect(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    await reader.read()
+
+
+async def _blocked_source(started: asyncio.Event, closed: asyncio.Event) -> AsyncIterator[bytes]:
+    try:
+        yield b"first\n"
+        started.set()
+        await asyncio.Event().wait()
+    finally:
+        closed.set()
+
+
+async def test_insert_format_closes_blocked_source_on_cancellation(
+    faulty_client: Callable[..., Awaitable[AsyncChClient]],
+):
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    client = await faulty_client(_read_until_disconnect)
+    async with asyncio.timeout(5):
+        upload = asyncio.create_task(client.insert_format("t", _blocked_source(started, closed), "CSV"))
+        await started.wait()
+        upload.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await upload
+        assert closed.is_set()
+
+
+async def test_insert_format_preserves_source_exception(faulty_client: Callable[..., Awaitable[AsyncChClient]]):
+    failure = OSError("source failed")
+
+    async def source() -> AsyncIterator[bytes]:
+        yield b"1\n"
+        raise failure
+
+    client = await faulty_client(_read_until_disconnect, total=5)
+    with pytest.raises(OSError, match="source failed") as exc:
+        await client.insert_format("t", source(), "CSV")
+    assert exc.value is failure
+
+
+async def test_insert_format_propagates_close_failure_after_eof(faulty_client: Callable[..., Awaitable[AsyncChClient]]):
+    failure = OSError("close failed")
+
+    class Source(asyncio.StreamReader):
+        async def aclose(self):
+            assert self.at_eof()
+            raise failure
+
+    source = Source()
+    source.feed_data(b"1\n")
+    source.feed_eof()
+    client = await faulty_client(_read_until_disconnect, total=5)
+    with pytest.raises(OSError, match="close failed") as exc:
+        await client.insert_format("t", source, "CSV")
+    assert exc.value is failure
+
+
+async def test_insert_format_reports_late_error(faulty_client: Callable[..., Awaitable[AsyncChClient]]):
+    async def reject(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        await _read_request(reader)
+        await reader.readuntil(b"\r\n0\r\n\r\n")
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nX-ClickHouse-Exception-Tag: tag\r\nConnection: close\r\n\r\n"
+            b"\r\n__exception__\r\ntag\r\nCode: 27. Invalid data\n22 tag\r\n__exception__\r\n"
+        )
+        await writer.drain()
+
+    client = await faulty_client(reject, total=5)
+    with pytest.raises(ChServerError, match="Invalid data") as exc:
+        await client.insert_format("t", b"1\n", "CSV")
+    assert exc.value.code == 27
+
+
+async def test_insert_format_rejects_success_before_upload_finishes(
+    faulty_client: Callable[..., Awaitable[AsyncChClient]],
+):
+    waiting = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def respond_early(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        await _read_request(reader)
+        await waiting.wait()
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+
+    client = await faulty_client(respond_early, total=5)
+    with pytest.raises(ChTransportError, match="upload"):
+        await client.insert_format("t", _blocked_source(waiting, closed), "CSV")
+    assert closed.is_set()
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+async def test_insert_format_propagates_source_cancellation(
+    faulty_client: Callable[..., Awaitable[AsyncChClient]], delayed: bool
+):
+    async def source() -> AsyncIterator[bytes]:
+        yield b"first\n"
+        if delayed:
+            await asyncio.sleep(0)
+        raise asyncio.CancelledError("source cancelled")
+
+    client = await faulty_client(_read_until_disconnect, total=5)
+    with pytest.raises(asyncio.CancelledError, match="source cancelled"):
+        await client.insert_format("t", source(), "CSV")

@@ -4,7 +4,7 @@ class ChClientError(Exception):
 
 class _SourceError(Exception):
     """
-    Carries an exception raised by a user-supplied row source.
+    Carries an exception raised by a user-supplied insert source.
 
     aiohttp turns anything raised while sending the body into a connection error, which would
     report a failed insert as a network problem. The transport boundary unwraps this instead.
