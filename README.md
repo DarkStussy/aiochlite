@@ -90,6 +90,7 @@ for the examples below. On exit, the client closes the session it created.
 | `await client.fetchone(sql)` | The first `Row`, or `None` if there are no rows |
 | `await client.fetchval(sql)` | The first value in the first row, or `None` if there are no rows |
 | `client.stream(sql)` | An async iterator of `Row` objects |
+| `client.stream_batches(sql, batch_size=1024)` | An async iterator of lists of `Row` objects |
 | `client.stream_rows(sql)` | An async iterator of tuples |
 
 For large results, process rows as they arrive.
@@ -143,7 +144,8 @@ for the schemas, environment and commands to reproduce the measurements.
 
 The [event loop benchmark](https://github.com/darkstussy/aiochlite/tree/main/benchmarks#event-loop-fairness)
 measures how a large result affects short queries sharing the same asyncio loop
-at up to 100 concurrent requests.
+at up to 100 concurrent requests. The [streaming benchmark](https://github.com/darkstussy/aiochlite/tree/main/benchmarks#streaming-batches)
+compares `stream_batches()` with grouping rows from `stream()` in the application.
 
 ## License
 

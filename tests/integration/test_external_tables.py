@@ -26,6 +26,19 @@ async def test_external_tables(ch_client: AsyncChClient):
     assert value == 1
 
 
+@pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
+async def test_stream_batches_with_query_options(ch_client: AsyncChClient):
+    ext = ExternalTable(structure=(("id", "UInt32"), ("name", "String")), data=((1, "Alice"), (2, "Bob")))
+    batches = ch_client.stream_batches(
+        "SELECT id, name FROM ext WHERE id >= {low:UInt32} ORDER BY id",
+        batch_size=1,
+        external_tables={"ext": ext},
+        params={"low": 2},
+        binary_columns={"name"},
+    )
+    assert [[(row.id, row.name) for row in batch] async for batch in batches] == [[(2, b"Bob")]]
+
+
 async def test_external_tables_scalar_types(ch_client: AsyncChClient):
     uid = UUID("550e8400-e29b-41d4-a716-446655440000")
     dt = datetime(2025, 12, 14, 10, 0, 0, tzinfo=ZoneInfo("UTC"))

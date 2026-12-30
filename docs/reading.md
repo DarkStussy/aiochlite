@@ -9,6 +9,7 @@ Choose a method based on how much of the result you need.
 | `await client.fetchone(sql)` | The first `Row`, or `None` if there are no rows |
 | `await client.fetchval(sql)` | The first value in the first row, or `None` if there are no rows |
 | `client.stream(sql)` | An async iterator of `Row` objects |
+| `client.stream_batches(sql, batch_size=1024)` | An async iterator of lists of `Row` objects |
 | `client.stream_rows(sql)` | An async iterator of tuples |
 
 Leave the `FORMAT` clause out of your SQL. The client appends

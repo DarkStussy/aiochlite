@@ -263,6 +263,8 @@ async def test_rowbinary_nested(ch_client: AsyncChClient, clickhouse_config: ChC
             assert (await client.fetch(query, settings=settings))[0]["items"] == expected
             assert await client.fetch_rows(query, settings=settings) == [(expected, [], 7)]
             assert [r async for r in client.stream_rows(query, settings=settings)] == [(expected, [], 7)]
+            batches = [batch async for batch in client.stream_batches(query, settings=settings)]
+            assert batches[0][0]["items"] == expected
 
 
 @pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)

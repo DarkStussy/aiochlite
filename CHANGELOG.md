@@ -3,8 +3,13 @@
 ## Unreleased
 
 ### Added
+- Read independent lists of rows with `stream_batches()`. The default batch size is 1024 rows.
 - Load bytes or an async byte stream with `insert_format()`, including results
   from `stream_format()` in formats such as Native, Parquet and CSVWithNames.
+
+### Fixed
+- Stop row streams at EOF when every column has zero width, such as a
+  lone `Tuple()`. Such responses previously yielded rows indefinitely.
 
 ## 1.9.0 (2026-12-29)
 

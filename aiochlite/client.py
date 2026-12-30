@@ -1,7 +1,7 @@
 import re
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Collection
-from contextlib import aclosing, contextmanager, suppress
+from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from typing import Any, Generator, Literal, Mapping, Self, Sequence, TypedDict, Unpack, cast
 
 from aiohttp import ClientSession, FormData, TCPConnector
@@ -118,6 +118,14 @@ def _decoding() -> Generator[None, None, None]:
         ) from error
     except ValueError as error:
         raise ChProtocolError(str(error)) from error
+
+
+async def _decoded[T](items: AsyncIterator[T]) -> AsyncGenerator[T, None]:
+    """Translate parser errors inside the producer, leaving consumer athrow() errors alone."""
+    with _decoding():
+        async for item in items:
+            yield item
+            del item
 
 
 def _warn_deprecated(old: str, new: str):
@@ -282,26 +290,22 @@ class AsyncChClient:
 
         return params, data
 
-    async def _stream(
-        self,
-        params: dict[str, Any],
-        data: str | FormData,
-        binary_columns: Collection[str] | str | None = None,
-    ) -> AsyncGenerator[Row, None]:
+    @asynccontextmanager
+    async def _row_stream(
+        self, query: str, options: QueryOptions
+    ) -> AsyncIterator[tuple[RowBinaryWithNamesAndTypesStreamParser, list[str], dict[str, int]]]:
+        params, data = self._prepare_query(query, **options)
         async with self._http_client.stream(self._url, params=params, data=data) as (tz, byte_chunks):
             parser = RowBinaryWithNamesAndTypesStreamParser(
                 byte_chunks,
                 lazy=self._lazy_decode,
                 server_tz=tz,
                 nested_as_dict=self._nested_as_dict,
-                binary_columns=binary_columns,
+                binary_columns=options.get("binary_columns"),
             )
             with _decoding():
                 names, _ = await parser.read_header()
-
-                index = {name: idx for idx, name in enumerate(names)}
-                async for values in parser.rows():
-                    yield Row(names, values, index)
+            yield parser, names, {name: idx for idx, name in enumerate(names)}
 
     async def _fetch(
         self,
@@ -338,10 +342,25 @@ class AsyncChClient:
         Raises:
             ChClientError: If query execution fails.
         """
-        params, data = self._prepare_query(query, **kwargs)
-        async with aclosing(self._stream(params, data, kwargs.get("binary_columns"))) as rows:
-            async for row in rows:
-                yield row
+        async with self._row_stream(query, kwargs) as (parser, names, index):
+            async for values in _decoded(parser.rows()):
+                yield Row(names, values, index)
+
+    async def stream_batches(
+        self, query: str, *, batch_size: int = 1024, **kwargs: Unpack[QueryOptions]
+    ) -> AsyncGenerator[list[Row], None]:
+        """Stream independent lists of rows in query order.
+
+        Each batch contains ``batch_size`` rows except for a possible shorter last
+        batch at successful EOF. Errors discard the unfinished batch. Use
+        ``contextlib.aclosing`` to release the response when stopping early.
+        """
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+            raise ChArgumentError("batch_size must be a positive integer")
+        async with self._row_stream(query, kwargs) as (parser, names, index):
+            async for batch in _decoded(parser.batches(batch_size)):
+                yield [Row(names, values, index) for values in batch]
+                del batch
 
     async def stream_rows(self, query: str, **kwargs: Unpack[QueryOptions]) -> AsyncGenerator[tuple[Any, ...], None]:
         """Execute query and iterate over results as raw tuples (no `Row` wrapper).
