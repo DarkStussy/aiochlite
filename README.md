@@ -141,6 +141,10 @@ Each client used its default wire format. The run compared aiochlite on
 See the [benchmark guide](https://github.com/darkstussy/aiochlite/tree/main/benchmarks)
 for the schemas, environment and commands to reproduce the measurements.
 
+The [event loop benchmark](https://github.com/darkstussy/aiochlite/tree/main/benchmarks#event-loop-fairness)
+measures how a large result affects short queries sharing the same asyncio loop
+at up to 100 concurrent requests.
+
 ## License
 
 [MIT](https://github.com/darkstussy/aiochlite/blob/main/LICENSE)

@@ -1,25 +1,149 @@
 # Benchmarks
 
-Three scripts, from the widest measurement to the narrowest:
+Four scripts cover different parts of a query.
 
+- [`fairness.py`](#event-loop-fairness) — event loop lag and short requests during a large result, over HTTP and in memory.
 - `fetch_rows.py` — end-to-end fetch + decode, against other clients.
 - `decode_paths.py` — decoding alone: one reader call per column against the path a query takes now.
 - `converter_cache.py` — one part of decoding: both sides of the value-cache trade.
 
 > [!NOTE]
-> The sample output was captured on a local machine with 8 CPU cores (16 threads) and 32 GB RAM, with ClickHouse
-> 26.3 LTS on the same host. Compare the numbers within a run; absolute timings vary with CPU, kernel, server
-> version and network.
+> The three single-query samples used a local machine with 8 CPU cores (16 threads),
+> 32 GB RAM and ClickHouse 26.3 LTS on the same host. Compare numbers within a run.
+> Absolute timings vary with CPU, kernel, server version and network.
 
 ## Methodology
 
-- Every script prints a header with the versions it ran against, so a published result can be traced to what
+- Every script reports the versions it ran against, so a published result can be traced to what
   produced it.
 - `gc` is off around every timed region.
-- `fetch_rows.py` times the whole request and reports every round plus their average. The other two fetch the
-  payload before any timing starts, so only decoding is measured, and report medians next to the raw series.
+- `fetch_rows.py` times the whole request and reports every round plus their average.
+  `decode_paths.py` and `converter_cache.py` fetch the payload before timing starts
+  and report median decode times next to the raw series.
 - When refreshing the results, update the measurement date in this file, then update the root
   [README.md](../README.md) and [performance guide](../docs/performance.md) as well.
+
+## Event loop fairness
+
+How long does a small query wait while another coroutine decodes 50,000 rows?
+Run from the checkout root on Linux or macOS with a local ClickHouse HTTP endpoint.
+Only `SELECT` access is needed. The script reuses the [connection variables](#io-benchmark-fetch--decode)
+below, including `CLICKHOUSE_PORT` (8123 by default).
+
+```bash
+uv sync --locked --python 3.14
+export CLICKHOUSE_HOST=127.0.0.1
+
+# Reproduce the current tuple baseline over HTTP and from memory.
+.venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+  --methods fetch_rows > baseline.csv
+
+# Reproduce the complete comparison, including the two optional HTTP clients.
+uv pip install 'aiochclient[aiohttp-speedups]==2.7.0' 'clickhouse-connect==1.14.0'
+.venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+  --methods fetch_rows fetch stream cooperative aiochclient clickhouse-connect > fairness.csv
+
+# Estimate overhead on a single row without other requests.
+.venv/bin/python -m benchmarks.fairness --rows 1 --rounds 101 --warmup 5 \
+  --methods fetch_rows cooperative --concurrencies 1 > small.csv
+
+# Use the same windows with a budget longer than the entire decode.
+.venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+  --methods cooperative --budget-ms 60000 --concurrencies 1 10 > windows.csv
+```
+
+For a quick decoder experiment, add `--modes local --schemas nested --concurrencies 10`.
+The default sweep covers both modes, all three schemas and 1, 10, 50 and 100 requests.
+It skips the optional clients unless selected. Rows, warmups and rounds default to
+`BENCH_ROWS` (100000), `BENCH_WARMUP` (2) and `BENCH_ROUNDS` (5). Run
+`.venv/bin/python -m pytest -q benchmarks/test_fairness.py` to check the harness without a server.
+
+### Workload and measurements
+
+- Each round starts one large query and keeps the other `concurrency - 1` workers busy
+  with `SELECT number AS id, toString(number) AS s FROM numbers(1)`. The short requests
+  start first. Each worker issues another request as soon as its last one finishes.
+  At concurrency 1 the large query runs alone. Workers drain their last requests at
+  the end of the round. Every response must have the expected row count, including
+  warmups. Faster service or a longer large query allows more short requests to
+  complete, so compare `small_n` alongside the percentiles.
+- The large query selects the generation expressions from [fetch_rows.py](fetch_rows.py)
+  directly from `numbers(N)`. ClickHouse infers the types without a table or sort.
+  The flat schema includes a timestamp, tuple and decimal array, wide has nine
+  strings and nested has arrays, a map and nullable elements. Every client runs
+  the same SQL without HTTP compression. The HTTP pool and per-host limit both
+  default to 100. Lower `--pool` to study queuing.
+- In `local` mode each process fetches both RowBinaryWithNamesAndTypes bodies once
+  before warmup. The replay transport yields once per request to model a pending
+  response. It supplies streams in 256 KiB chunks with no additional waits.
+  Timings include query preparation, decoding and row construction.
+  They exclude pool, server and network waits. The optional clients run only
+  over HTTP. The script reads `result_rows` for clickhouse-connect and accesses
+  each aiochclient record to force conversion of all its fields.
+- `cooperative` is a benchmark-only alternative to `fetch_rows()`. It buffers the
+  same response and runs the compiled tuple decoder in 16 KiB windows, retrying
+  partial rows at the next window. It checks elapsed time between windows and
+  calls `asyncio.sleep(0)` after `--budget-ms` (default 1). The budget is a target.
+  A window, scheduling other tasks and freeing a result can all take longer.
+  The prototype assumes these schemas and a maximum encoded row size of 16 KiB.
+- The 1 ms probe records the delay past its deadline and schedules the next tick
+  from the actual wake-up. A stall counts once, including an overdue final tick
+  when the entire decode ran without yielding. The probe includes result disposal.
+  A round shorter than the interval can have no ticks.
+- CSV latencies use nearest-rank p50, p95 and p99 in milliseconds across measured
+  rounds. `full` ends at materialization or stream exhaustion, before discarding
+  the result. Only streams have `first` (time to first row). `rows_s` divides
+  total large rows by total full latency. Empty cells mean no observations.
+  With 11 rounds, large-query p95 and p99 both pick the slowest round.
+- Each CSV row comes from a fresh process. Peak RSS (`peak_mib`) includes imports,
+  payload setup and warmups. Before each round the worker collects garbage and
+  disables cyclic GC until all requests finish. The client and compiled schema
+  cache stay warm within a process.
+
+### Results and decision
+
+Measured 2026-12-30 on a Ryzen 7 9800X3D under WSL2 (Linux 6.18, 16 GiB).
+ClickHouse 26.12.10.4 ran on the same host with `max_threads=4`. The client used
+CPython 3.14.5, aiohttp 3.14.5 and aiochlite 1.9.0 from `09f9f30`. The comparison
+used clickhouse-connect 1.14.0 and aiochclient 2.7.0 with ciso8601 2.4.1.
+The [full sweep](results/fairness.csv) contains all 120 combinations, including
+first-row times, request counts and peak RSS.
+
+The table shows the flat HTTP workload at concurrency 10. Times are in milliseconds.
+
+| Method | Large rows/s | Full p50 | First p50 | Short p50 | Short p95 | Short p99 | Lag p99 | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| fetch_rows | 785,588 | 63.5 | — | 2.5 | 52.5 | 55.7 | 53.3 | 70.1 |
+| fetch | 744,772 | 67.3 | — | 2.5 | 58.4 | 60.3 | 57.3 | 76.1 |
+| stream | 661,586 | 75.1 | 17.5 | 2.6 | 57.4 | 65.5 | 58.7 | 61.4 |
+| cooperative | 535,000 | 89.1 | — | 4.9 | 6.5 | 7.8 | 4.6 | 71.6 |
+| clickhouse-connect | 920,381 | 54.1 | — | 7.9 | 39.9 | 41.5 | 30.8 | 110.7 |
+| aiochclient | 208,090 | 243.6 | — | 6.6 | 233.3 | 246.6 | 243.0 | 89.5 |
+
+Streaming delivered the first row early and used less memory. It still occupied
+the loop for long stretches when more bytes were already buffered. Replaying
+the flat payload at concurrency 10 gave 59.3 ms of p99 lag for `stream()` and
+49.2 ms for `fetch_rows()` without any server or pool waits.
+
+The [window control](results/windows.csv) uses the prototype with a 60 s
+budget. No decode lasted long enough to yield. At concurrency 10 the flat
+HTTP workload still had 49.5 ms of p99 lag, compared with 4.6 ms when yielding
+after about 1 ms. Splitting the work alone left other coroutines waiting.
+
+The [one-row runs](results/small.csv) showed no median slowdown in this sample.
+Flat HTTP p50 was 1.775 ms for `fetch_rows()` and 1.743 ms for the prototype.
+In memory the medians were 52 and 44 µs. A single row fits in one window and
+never yields during decoding. The prototype also skips general schema handling,
+so these measurements cannot predict the cost of a production implementation.
+
+**Keep the decoder unchanged.** At concurrency 10 the 1 ms prototype reduced
+short-query p99 from 55.7–89.5 ms to 7.8–9.8 ms across the three HTTP schemas.
+It also increased short-query medians and reduced large-query throughput.
+At concurrency 100 the flat query fell from 443,743 to 92,851 rows/s while
+short-query p99 fell from 76.0 to 27.4 ms. This includes the cost of serving
+more short requests when the decoder yields. The trade depends on load, and
+the prototype covers only a subset of the types and row sizes a public option
+would need to support.
 
 ## IO benchmark: fetch + decode
 
