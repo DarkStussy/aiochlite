@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- Load bytes or an async byte stream with `insert_format()`, including results
+  from `stream_format()` in formats such as Native, Parquet and CSVWithNames.
+
 ## 1.9.0 (2026-12-29)
 
 ### Added

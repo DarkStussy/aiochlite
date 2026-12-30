@@ -22,7 +22,8 @@ Pass these options as keyword arguments to query methods.
 - ``binary_columns`` accepts one column name or a collection of names.
   Use it only with methods that decode rows. See :doc:`binary`.
 
-For inserts, pass ``settings`` directly to :meth:`aiochlite.AsyncChClient.insert`.
+For inserts, pass ``settings`` directly to :meth:`aiochlite.AsyncChClient.insert`
+or :meth:`aiochlite.AsyncChClient.insert_format`.
 The other query options apply to reads or statements run with ``execute()``,
 subject to the restriction on ``binary_columns``.
 

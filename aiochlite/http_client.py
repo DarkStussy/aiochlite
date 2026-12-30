@@ -23,7 +23,7 @@ _CHUNK_SIZE = 262_144
 
 
 def _source_failure(error: BaseException) -> BaseException | None:
-    """Find a row-source exception that aiohttp buried under a connection error."""
+    """Find an insert-source exception that aiohttp buried under a connection error."""
     seen: BaseException | None = error
     while seen is not None:
         if isinstance(seen, _SourceError):
@@ -40,7 +40,7 @@ def _transport_boundary() -> Generator[None, None, None]:
     try:
         yield
     except (ClientError, TimeoutError) as error:
-        # A failing row source is not a network failure, and the caller wants their own exception.
+        # A failing insert source is not a network failure, and the caller wants their own exception.
         source = _source_failure(error)
         if source is not None:
             raise source from source.__cause__
