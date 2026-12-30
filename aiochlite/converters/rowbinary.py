@@ -933,15 +933,18 @@ def _bulk_decode(
     return rows
 
 
-_BatchDecoder = Callable[[Any, int, int], tuple[list[Any], int]]
+class _BatchDecoder(Protocol):
+    def __call__(self, data: Any, pos: int, end: int, limit: int | None = None) -> tuple[list[Any], int]: ...
 
 
 def _bulk_batch(unpacker: struct.Struct, conv_slots: _ConvSlots) -> _BatchDecoder:
     """`_bulk_decode` as a batch over whole rows, for the streaming loop."""
     width = unpacker.size
 
-    def batch(data: Any, pos: int, end: int) -> tuple[list[Any], int]:
+    def batch(data: Any, pos: int, end: int, limit: int | None = None) -> tuple[list[Any], int]:
         count = (end - pos) // width
+        if limit is not None:
+            count = min(count, limit)
         if not count:
             return [], pos
 
@@ -1455,14 +1458,17 @@ def _compiled_row_decoder(
     # Held for the whole call, so its view of the payload is released before the caller can feed
     # the buffer again and resize it.
     reader = ["    _r = _Reader(data)"] if any(name.startswith("_f") for name in emitter.namespace) else []
+    # Every compiled row consumes at least one byte. Bound the iteration count
+    # once per call, without a separate cache entry for each batch size.
     source = "\n".join(
         [
             *emitter.prelude,
-            "def _decode(data, pos, end):",
+            "def _decode(data, pos, end, limit=None):",
             "    rows = []",
             "    append = rows.append",
             *reader,
-            "    while pos < end:",
+            "    for _ in range(end - pos if limit is None else limit):",
+            "        if pos >= end: break",
             # `p` advances through the row and is committed only once the row is whole, so a
             # partial trailing row leaves `pos` on a row boundary.
             "        p = pos",
@@ -1482,7 +1488,7 @@ def _row_decoder(
     server_tz: str | None,
     *,
     as_tuple: bool,
-) -> Callable[[bytes, int, int], tuple[list[Any], int]] | None:
+) -> _BatchDecoder | None:
     """Decoder specialized to this schema, or None if every column needs the reader path."""
     compiled = _compiled_row_decoder(tuple(types), server_tz, as_tuple=as_tuple)
     if compiled is None:
@@ -2126,7 +2132,6 @@ class RowBinaryWithNamesAndTypesStreamParser:
     ):
         self._chunks = chunks.__aiter__()
         self._reader = _StreamingReader()
-        self._done = False
         self._names: list[str] | None = None
         self._types: list[str] | None = None
         self._readers: list[Callable[[_Reader], Any]] | None = None
@@ -2139,13 +2144,14 @@ class RowBinaryWithNamesAndTypesStreamParser:
         self._nested_as_dict = nested_as_dict
 
     async def _fill(self) -> bool:
-        try:
-            chunk = await anext(self._chunks)
-        except StopAsyncIteration:
-            self._done = True
-            return False
-        self._reader.feed(chunk)
-        return True
+        """Read more bytes after a partial header or row. Only a clean boundary allows EOF."""
+        async for chunk in self._chunks:
+            if chunk:
+                self._reader.feed(chunk)
+                return True
+        if self._reader.remaining:
+            raise ValueError("Unexpected end of data")
+        return False
 
     async def read_header(self) -> tuple[list[str], list[str]]:
         if self._names is not None and self._types is not None:
@@ -2194,50 +2200,79 @@ class RowBinaryWithNamesAndTypesStreamParser:
         row_bytes = reader.copy_slice(row_start, reader.pos)
         return RowBinaryLazyValues(_BinaryReader(row_bytes), offsets, self._readers)
 
-    async def rows(self) -> AsyncIterator[list[Any] | RowBinaryLazyValues]:  # noqa: C901, PLR0912
-        # Both loops stay here: delegating between async generators costs a frame per row,
-        # measured at 8% on a String column and worse on the bulk path.
-        names, types = await self.read_header()
-        assert self._readers is not None
-
-        if self._batch is not None:
-            reader = self._reader
-            decode_batch = self._batch
-
-            while True:
-                # Whole rows go in one pass; a partial trailing row waits for the next chunk.
-                try:
-                    batch, pos = decode_batch(reader.buffer, reader.pos, len(reader.buffer))
-                except UnicodeDecodeError as error:
-                    raise _utf8_error(names, types, error) from error
-                if batch:
-                    reader.pos = pos
-                    reader.compact()
-                    for row in batch:
-                        yield row
-
-                if not await self._fill():
-                    if reader.remaining:
-                        raise ValueError("Unexpected end of data")
-                    return
-
+    async def _decoded_batches(
+        self, names: list[str], types: list[str], size: int | None = None
+    ) -> AsyncIterator[list[Any]]:
+        """Stop at a row limit, or deliver all available whole rows for ordinary streams."""
+        assert self._batch is not None
+        reader = self._reader
+        pending: list[Any] = []
         while True:
-            if self._done and self._reader.remaining == 0:
+            limit = None if size is None else size - len(pending)
+            with _utf8_errors(names, types):
+                rows, reader.pos = self._batch(reader.buffer, reader.pos, len(reader.buffer), limit)
+            reader.compact()
+            if pending:
+                pending.extend(rows)
+            else:
+                pending = rows
+            del rows
+            if pending and (size is None or len(pending) == size):
+                yield pending
+                pending = []
+                if size is not None and reader.remaining:
+                    # A row limit can leave complete rows in this chunk.
+                    continue
+            if not await self._fill():
+                if pending:
+                    yield pending
                 return
 
-            checkpoint = self._reader.pos
-            try:
-                if self._lazy:
-                    yield self._lazy_row()
-                else:
-                    yield [read(self._reader) for read in self._readers]
+    async def batches(self, size: int) -> AsyncIterator[list[list[Any] | RowBinaryLazyValues]]:
+        """Emit full lists across chunk boundaries, flushing a short list only at clean EOF."""
+        if size < 1:
+            raise ValueError("Batch size must be positive")
+        names, types = await self.read_header()
+        if self._batch is not None:
+            async for batch in self._decoded_batches(names, types, size):
+                yield batch
+                del batch
+            return
 
-                self._reader.compact()
+        pending: list[list[Any] | RowBinaryLazyValues] = []
+        async for row in self.rows():
+            pending.append(row)
+            del row
+            if len(pending) == size:
+                yield pending
+                pending = []
+        if pending:
+            yield pending
+
+    async def rows(self) -> AsyncIterator[list[Any] | RowBinaryLazyValues]:
+        names, types = await self.read_header()
+        if self._batch is not None:
+            async for batch in self._decoded_batches(names, types):
+                for values in batch:
+                    yield values
+            return
+
+        assert self._readers is not None
+        reader = self._reader
+        # Tuple() and Nothing can decode without reading any bytes. Check EOF
+        # before trying a row, and never yield a row that made no progress.
+        while reader.remaining or await self._fill():
+            checkpoint = reader.pos
+            try:
+                row = self._lazy_row() if self._lazy else [read(reader) for read in self._readers]
             except UnicodeDecodeError as error:
                 raise _utf8_error(names, types, error) from error
             except _NeedMoreData:
-                self._reader.pos = checkpoint
-                if not await self._fill():
-                    if self._reader.remaining == 0:
-                        return
-                    raise ValueError("Unexpected end of data") from None
+                reader.pos = checkpoint
+                await self._fill()
+            else:
+                if reader.pos == checkpoint:
+                    raise ValueError("RowBinary row consumed no bytes")
+                reader.compact()
+                yield row
+                del row

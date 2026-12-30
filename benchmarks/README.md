@@ -3,6 +3,7 @@
 Four scripts cover different parts of a query.
 
 - [`fairness.py`](#event-loop-fairness) — event loop lag and short requests during a large result, over HTTP and in memory.
+  Also compares [streaming batches](#streaming-batches) with manual grouping.
 - `fetch_rows.py` — end-to-end fetch + decode, against other clients.
 - `decode_paths.py` — decoding alone: one reader call per column against the path a query takes now.
 - `converter_cache.py` — one part of decoding: both sides of the value-cache trade.
@@ -75,7 +76,7 @@ It skips the optional clients unless selected. Rows, warmups and rounds default 
   default to 100. Lower `--pool` to study queuing.
 - In `local` mode each process fetches both RowBinaryWithNamesAndTypes bodies once
   before warmup. The replay transport yields once per request to model a pending
-  response. It supplies streams in 256 KiB chunks with no additional waits.
+  response. By default it supplies streams in 256 KiB chunks with no additional waits.
   Timings include query preparation, decoding and row construction.
   They exclude pool, server and network waits. The optional clients run only
   over HTTP. The script reads `result_rows` for clickhouse-connect and accesses
@@ -144,6 +145,106 @@ short-query p99 fell from 76.0 to 27.4 ms. This includes the cost of serving
 more short requests when the decoder yields. The trade depends on load, and
 the prototype covers only a subset of the types and row sizes a public option
 would need to support.
+
+## Streaming batches
+
+The first 108 of the [120 measurements](results/stream_batches.csv) compare three consumers of
+the same ordered response. `stream` counts individual rows, `manual` appends
+rows from `stream()` to a list and `batches` consumes `stream_batches()`.
+The last two count rows with `len(batch)`. Both wait for a full list or clean
+EOF. All competing one-row requests use `stream()`. The `first` columns time
+the first item available to the consumer, either one row or a whole batch.
+The final 12 cases measure a local prototype that limits
+the number of encoded bytes per output list.
+
+Measured 2026-12-30 on the [fairness setup](#results-and-decision) with the
+changes for #29 on top of `6561b0d`. Each case ran in a separate process with
+the same GC policy as the fairness sweep. These HTTP results use one request,
+50,000 rows, 1024 rows per batch and no consumer delay. Times are milliseconds.
+
+| Schema | Method | Rows/s | First p50 | Full p50 | Lag p99 | Peak MiB |
+|---|---|---:|---:|---:|---:|---:|
+| Flat | stream | 725,156 | 13.1 | 69.1 | 63.7 | 60.0 |
+| Flat | manual | 728,501 | 14.2 | 68.4 | 63.9 | 60.9 |
+| Flat | batches | 865,615 | 8.7 | 57.6 | 50.9 | 57.3 |
+| Wide | stream | 769,584 | 11.5 | 64.9 | 56.3 | 53.9 |
+| Wide | manual | 753,588 | 12.4 | 65.0 | 56.2 | 54.0 |
+| Wide | batches | 875,228 | 9.6 | 56.0 | 52.8 | 50.6 |
+| Nested | stream | 546,247 | 16.6 | 89.0 | 80.1 | 59.6 |
+| Nested | manual | 566,181 | 17.1 | 88.2 | 63.5 | 59.6 |
+| Nested | batches | 648,178 | 11.0 | 76.9 | 65.0 | 50.8 |
+
+**Expose `stream_batches()` for consumers that need lists.** Throughput rose
+14.5–18.8% over manual grouping in the table and 17.6–23.8% on the matching
+in-memory runs. At concurrency 50 the nested HTTP gain narrowed to 1.2%.
+Individual runs are sensitive to host load. A consumer that processes
+batches without awaiting anything can still block the loop.
+
+**Where the time goes.** The eager stream already decoded complete rows from
+each chunk in one call. The row iterator then crossed an async generator
+boundary for each row. In a separate cProfile run over one warm flat replay,
+manual grouping resumed the parser's `rows()` 50,001 times. The batch path
+resumed `batches()` 50 times, including exhaustion. The compiled decoder ran
+57 times instead of 9 because it now stops at a full batch even inside a chunk.
+Across the three local schemas the difference in unprofiled median full
+latency worked out to 183–246 ns saved per row over manual grouping.
+
+**Choosing a size.** At concurrency 1, flat replay delivered the first batch
+in 0.26, 0.47, 1.27 and 4.00 ms for 64, 256, 1024 and 4096 rows respectively.
+A larger batch reduces calls to the consumer. The default 1024 produces
+49 lists for 50,000 rows. The chunk sweep varies the input available per
+parser step (4, 64 or 256 KiB). With 4 KiB input the first flat batch took
+1.19 ms compared with 1.45 ms manually. At 256 KiB the gap grew to 1.27 vs
+6.07 ms because the manual path decoded the whole chunk first. Incomplete
+rows carry over, including a row larger than the input threshold.
+
+**Slow consumers.** With a 1 ms pause after each list, nested HTTP peak RSS
+was 51.0 MiB for parser batches and 59.6 MiB for manual grouping. The parser
+waits for the next pull before decoding another batch. The HTTP client may
+still buffer bytes. Both consumers released old lists as they advanced.
+
+**Encoded bytes per batch.** The `byte_batches` prototype replays the full
+RowBinary body from memory. It stops at 1024 rows or `--batch-bytes` encoded
+bytes, whichever comes first. The byte count excludes the header and includes
+length prefixes. A row larger than the target gets its own list. The
+`oversized` schema pairs a UInt64 with a one-byte string, replacing the
+string every thousandth row with 8192 bytes. This experiment isolates the
+output limit from network chunk size. It uses a different input path, so
+compare timings within this sweep.
+
+At 4 KiB, the flat, wide and nested schemas produced 527, 852 and 550 lists
+respectively. The oversized case produced 200 lists, including 50 singletons
+for the large rows. At 64 KiB only the wide schema needed more than 49 lists
+(53). At 256 KiB all four hit the row limit first. For flat rows, lowering the
+target from 256 to 4 KiB cut median time to the first list from 1.11 to
+0.18 ms and reduced throughput by 8.8%. The public API limits rows only.
+
+Run from the checkout root with the same server and environment as above.
+The commands below generate the main sweep and the additional size and delay
+cases in separate CSV files. The published file combines them under one header.
+
+```bash
+.venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+  --methods stream manual batches > batches.csv
+
+for size in 64 256 4096; do
+  .venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+    --methods manual batches --modes local --concurrencies 1 --batch-size "$size" > "size-$size.csv"
+done
+for bytes in 4096 65536; do
+  .venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+    --methods manual batches --modes local --concurrencies 1 --chunk-bytes "$bytes" > "bytes-$bytes.csv"
+done
+
+.venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 7 \
+  --methods manual batches --modes http --concurrencies 1 --consumer-ms 1 > slow.csv
+
+for bytes in 4096 65536 262144; do
+  .venv/bin/python -m benchmarks.fairness --rows 50000 --warmup 2 --rounds 11 \
+    --methods byte_batches --modes local --concurrencies 1 --batch-bytes "$bytes" \
+    --schemas flat wide nested oversized > "target-$bytes.csv"
+done
+```
 
 ## IO benchmark: fetch + decode
 

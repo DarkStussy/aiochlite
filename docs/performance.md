@@ -50,3 +50,12 @@ The [event loop benchmark](https://github.com/darkstussy/aiochlite/tree/main/ben
 includes the full latency distributions and a replay from memory to isolate
 the cost of decoding. Run it with a pool size and concurrency close to your
 application's before choosing how to consume a large result.
+
+## Processing lists of rows
+
+If the next step already needs a list, try [streaming batches](streaming.md#streaming-batches).
+With 1024 rows per list and one HTTP request, `stream_batches()` delivered
+14.5–18.8% more rows per second than grouping rows from `stream()` by hand
+across the three [benchmark schemas](https://github.com/darkstussy/aiochlite/tree/main/benchmarks#streaming-batches).
+The gain varied with concurrency. Smaller lists reduce the wait for the first
+batch when rows arrive slowly. The row limit still allows a single large value.

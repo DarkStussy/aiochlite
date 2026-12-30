@@ -67,3 +67,12 @@ async def test_binary_columns_is_rejected_where_nothing_is_decoded(ch_client: As
 async def test_a_column_the_query_did_not_select_is_rejected(ch_client: AsyncChClient):
     with pytest.raises(ChArgumentError, match="did not select: nope"):
         await ch_client.fetch("SELECT 'x' AS text", binary_columns=["nope"])
+
+
+@pytest.mark.parametrize("ch_client", [False, True], ids=["eager", "lazy"], indirect=True)
+async def test_batch_keeps_a_string_larger_than_the_transport_buffer(ch_client: AsyncChClient):
+    query = "SELECT number, if(number = 0, repeat('xx', 550000), 'x') AS blob FROM numbers(3)"
+    batches = [batch async for batch in ch_client.stream_batches(query, batch_size=2, binary_columns="blob")]
+    assert [[row.number for row in batch] for batch in batches] == [[0, 1], [2]]
+    assert batches[0][0].blob == b"x" * 1_100_000
+    assert batches[1][0].blob == b"x"

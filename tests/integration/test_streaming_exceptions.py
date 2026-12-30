@@ -29,6 +29,15 @@ async def test_stream_reports_exception_written_into_the_body(exception_tag_serv
             pass
 
 
+async def test_stream_batches_reports_exception_written_into_the_body(exception_tag_server, ch_client: AsyncChClient):
+    async def consume():
+        async for batch in ch_client.stream_batches(_LATE_FAILURE, batch_size=17):
+            assert len(batch) == 17
+
+    with pytest.raises(ChServerError, match="FUNCTION_THROW_IF_VALUE_IS_NON_ZERO"):
+        await consume()
+
+
 async def test_stream_format_reports_exception_written_into_the_body(exception_tag_server, ch_client: AsyncChClient):
     with pytest.raises(ChClientError, match="FUNCTION_THROW_IF_VALUE_IS_NON_ZERO"):
         async for _ in ch_client.stream_format(_LATE_FAILURE, "Parquet"):
