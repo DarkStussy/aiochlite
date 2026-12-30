@@ -158,6 +158,23 @@ async def test_insert_format_preserves_source_exception(faulty_client: Callable[
     assert exc.value is failure
 
 
+async def test_insert_format_propagates_close_failure_after_eof(faulty_client: Callable[..., Awaitable[AsyncChClient]]):
+    failure = OSError("close failed")
+
+    class Source(asyncio.StreamReader):
+        async def aclose(self):
+            assert self.at_eof()
+            raise failure
+
+    source = Source()
+    source.feed_data(b"1\n")
+    source.feed_eof()
+    client = await faulty_client(_read_until_disconnect, total=5)
+    with pytest.raises(OSError, match="close failed") as exc:
+        await client.insert_format("t", source, "CSV")
+    assert exc.value is failure
+
+
 async def test_insert_format_reports_late_error(faulty_client: Callable[..., Awaitable[AsyncChClient]]):
     async def reject(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         await _read_request(reader)

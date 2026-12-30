@@ -167,6 +167,17 @@ async def test_cancel_during_first_read_discards_a_final_chunk(client: AsyncChCl
         await asyncio.gather(upload, return_exceptions=True)
 
 
+async def test_stream_reader_without_aclose():
+    source = asyncio.StreamReader()
+    source.feed_data(b"first\nsecond")
+    source.feed_eof()
+
+    async with build_format_body("INSERT\n", source) as body:
+        assert body is not None
+        assert b"".join([chunk async for chunk in body]) == b"INSERT\nfirst\nsecond"
+    assert source.at_eof()
+
+
 async def test_single_pass_source_is_opened_and_closed_once():
     class Source:
         def __init__(self) -> None:
