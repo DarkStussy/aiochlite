@@ -37,3 +37,16 @@ Each client used its default wire format. The run compared aiochlite on
 `main` after 1.7.0, clickhouse-connect 1.7.1 and aiochclient 2.7.0.
 See the [benchmark guide](https://github.com/darkstussy/aiochlite/tree/main/benchmarks)
 for the schemas, environment and commands to reproduce the measurements.
+
+## Event loop latency
+
+A large decode can delay other coroutines. Streaming can deliver the first
+row early and still keep the event loop busy while it processes buffered data.
+For example, with one 50,000-row flat query and nine workers running short
+queries, `stream()` returned its first row in 17.5 ms at the median. Short
+queries took 65.5 ms at p99 in that run.
+
+The [event loop benchmark](https://github.com/darkstussy/aiochlite/tree/main/benchmarks#event-loop-fairness)
+includes the full latency distributions and a replay from memory to isolate
+the cost of decoding. Run it with a pool size and concurrency close to your
+application's before choosing how to consume a large result.

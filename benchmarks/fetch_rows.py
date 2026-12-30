@@ -27,8 +27,6 @@ from typing import Any, AsyncIterator, NamedTuple, Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-import aiochclient
-import clickhouse_connect
 from aiohttp import ClientSession
 
 import aiochlite
@@ -257,6 +255,8 @@ async def _bench_aiochlite_tuples(schema: Schema, table: str) -> None:
 
 
 async def _bench_aiochclient(schema: Schema, table: str) -> None:
+    import aiochclient
+
     query = f"SELECT {schema.select} FROM {table} ORDER BY id"
 
     durations: list[float] = []
@@ -281,6 +281,8 @@ async def _bench_aiochclient(schema: Schema, table: str) -> None:
 
 
 async def _bench_clickhouse_connect(schema: Schema, table: str) -> None:
+    import clickhouse_connect
+
     client = await clickhouse_connect.get_async_client(
         host=CLICKHOUSE_HOST,
         port=CLICKHOUSE_PORT,
